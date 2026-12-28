@@ -1,0 +1,28 @@
+services:
+  aglaia-store:
+    build: .
+    container_name: aglaia-game-store
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env.example
+    environment:
+      NODE_ENV: production
+      DB_PATH: /app/data/aglaia_store.db
+    volumes:
+      - aglaia_data:/app/data
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: aglaia-edge-proxy
+    restart: unless-stopped
+    depends_on:
+      - aglaia-store
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/cn-global.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  aglaia_data:

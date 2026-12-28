@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #FFFFFF;
+    color: #0F172A;
+  }
+  body {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Refined 2px BanG Dream! 9-band signature hairline accent */
+.bang-hairline {
+  height: 2.5px;
+  background: linear-gradient(
+    90deg,
+    #FF3B72 0%,
+    #E53344 13%,
+    #3CD0B0 26%,
+    #3344AA 40%,
+    #FFB800 54%,
+    #33AAFF 67%,
+    #14B8A6 78%,
+    #3388BB 89%,
+    #881144 100%
+  );
+}
+
+/* Legacy alias kept cleanly slim */
+.bang-star-ribbon {
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    #FF3B72 0%,
+    #3CD0B0 28%,
+    #3344AA 50%,
+    #FFB800 72%,
+    #3388BB 88%,
+    #881144 100%
+  );
+}
+
+/* Serene gallery alabaster surface */
+.bang-bg-pattern {
+  background-color: #FFFFFF;
+}
+
+/* Custom minimal scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(225, 29, 100, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

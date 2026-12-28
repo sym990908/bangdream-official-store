@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: bangdream-official-store
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DB_PATH
+        value: /app/data/bangdream_store.db
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_SECRET
+        generateValue: true
+      - key: GAME_WEBHOOK_SECRET
+        generateValue: true
+      - key: CDK_ENCRYPTION_KEY
+        generateValue: true
+      - key: CN_SITE_HOST
+        value: cn.store.bangdream-shop.com
+      - key: GLOBAL_SITE_HOST
+        value: global.store.bangdream-shop.com
