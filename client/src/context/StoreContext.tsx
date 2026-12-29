@@ -97,15 +97,22 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
+const LOCALE_AUTO_CONFIG: Record<LocaleCode, { site: SiteCode; currency: CurrencyCode; toast: string }> = {
+  'zh-CN': { site: 'cn', currency: 'CNY', toast: '已切换至简体中文 · 中国大陆站 (¥ CNY)' },
+  'en-US': { site: 'global', currency: 'USD', toast: 'Switched to English · Global Store ($ USD)' },
+  'ja-JP': { site: 'global', currency: 'JPY', toast: '日本語・グローバルストア (¥ JPY) に切り替えました' },
+  'zh-TW': { site: 'global', currency: 'USD', toast: '已切換至繁體中文 · 海外國際站 ($ USD)' },
+};
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [siteCode, setSiteCode] = useState<SiteCode>(getStoredSite);
   const [locale, setLocaleState] = useState<LocaleCode>(() => {
-    const saved = localStorage.getItem('aglaia_locale') as LocaleCode | null;
-    if (saved) return saved;
+    const saved = localStorage.getItem('bd_store_locale') as LocaleCode | null;
+    if (saved && saved in LOCALE_AUTO_CONFIG) return saved;
     return getStoredSite() === 'global' ? 'en-US' : 'zh-CN';
   });
   const [currency, setCurrencyState] = useState<CurrencyCode>(() => {
-    const saved = localStorage.getItem('aglaia_currency') as CurrencyCode | null;
+    const saved = localStorage.getItem('bd_store_currency') as CurrencyCode | null;
     if (saved) return saved;
     return getStoredSite() === 'global' ? 'USD' : 'CNY';
   });
@@ -136,12 +143,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // Ensure currency & locale are valid for selected site
       setCurrencyState((prev) => {
         if (data.site.supportedCurrencies.includes(prev)) return prev;
-        localStorage.setItem('aglaia_currency', data.site.defaultCurrency);
+        localStorage.setItem('bd_store_currency', data.site.defaultCurrency);
         return data.site.defaultCurrency;
       });
       setLocaleState((prev) => {
         if (data.site.supportedLocales.includes(prev)) return prev;
-        localStorage.setItem('aglaia_locale', data.site.defaultLocale);
+        localStorage.setItem('bd_store_locale', data.site.defaultLocale);
         return data.site.defaultLocale;
       });
     } catch (e) {
@@ -212,11 +219,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [user, siteCode, refreshCart, refreshBindings]);
 
   const switchSite = (code: SiteCode) => {
-    localStorage.setItem('aglaia_site', code);
+    localStorage.setItem('bd_store_site', code);
     const defaultLoc: LocaleCode = code === 'global' ? 'en-US' : 'zh-CN';
     const defaultCur: CurrencyCode = code === 'global' ? 'USD' : 'CNY';
-    localStorage.setItem('aglaia_locale', defaultLoc);
-    localStorage.setItem('aglaia_currency', defaultCur);
+    localStorage.setItem('bd_store_locale', defaultLoc);
+    localStorage.setItem('bd_store_currency', defaultCur);
     setLocaleState(defaultLoc);
     setCurrencyState(defaultCur);
     setSiteCode(code);
@@ -224,12 +231,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setLocale = (loc: LocaleCode) => {
-    localStorage.setItem('aglaia_locale', loc);
+    const mapped = LOCALE_AUTO_CONFIG[loc] || LOCALE_AUTO_CONFIG['zh-CN'];
+    localStorage.setItem('bd_store_locale', loc);
+    localStorage.setItem('bd_store_site', mapped.site);
+    localStorage.setItem('bd_store_currency', mapped.currency);
     setLocaleState(loc);
+    setCurrencyState(mapped.currency);
+    setSiteCode(mapped.site);
+    notify(mapped.toast, 'info');
   };
 
   const setCurrency = (cur: CurrencyCode) => {
-    localStorage.setItem('aglaia_currency', cur);
+    localStorage.setItem('bd_store_currency', cur);
     setCurrencyState(cur);
   };
 

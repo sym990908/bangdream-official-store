@@ -9,7 +9,7 @@ for (const suffix of ['', '-wal', '-shm']) {
   if (fs.existsSync(`${TEST_DB}${suffix}`)) fs.unlinkSync(`${TEST_DB}${suffix}`);
 }
 process.env.DB_PATH = TEST_DB;
-process.env.AGLAIA_QA_CAPTCHA_HINT = '1';
+process.env.BD_QA_CAPTCHA_HINT = '1';
 
 async function runTests() {
   const { createApp } = await import('../server/src/index');

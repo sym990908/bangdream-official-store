@@ -224,7 +224,7 @@ export function createSliderCaptcha() {
     pieceSize: 42,
     bgDataUrl: `data:image/svg+xml;base64,${Buffer.from(bgSvg).toString('base64')}`,
     // Expose hint ONLY when explicitly enabled for local automated QA
-    ...(process.env.AGLAIA_QA_CAPTCHA_HINT === '1' ? { qaTargetX: targetX } : {}),
+    ...(process.env.BD_QA_CAPTCHA_HINT === '1' ? { qaTargetX: targetX } : {}),
   };
 }
 

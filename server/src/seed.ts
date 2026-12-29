@@ -101,7 +101,7 @@ export async function seedDatabaseIfEmpty() {
   `);
 
   await insertUser.run('usr_admin', 'admin@bangdream-shop.com', '13800000001', hashPassword('Admin@2026'), 'CiRCLE 总管理员', 'cn', 'ADMIN', 'role_admin', 1, '管**', 'ADULT', 0, '{"essential":true,"analytics":true,"marketing":false}');
-  await insertUser.run('usr_ops', 'ops@bangdream-shop.com', '13800000002', hashPassword('Ops@2026'), '蟹黄糕 (邦邦商城运营)', 'cn', 'OPERATOR', 'role_operator', 1, '运**', 'ADULT', 0, '{"essential":true}');
+  await insertUser.run('usr_ops', 'ops@bangdream-shop.com', '13800000002', hashPassword('Ops@2026'), 'CiRCLE 商城运营专员', 'cn', 'OPERATOR', 'role_operator', 1, '运**', 'ADULT', 0, '{"essential":true}');
   await insertUser.run('usr_support', 'support@bangdream-shop.com', '13800000003', hashPassword('Support@2026'), '麻里奈客服主管', 'cn', 'SUPPORT', 'role_support', 1, '客**', 'ADULT', 0, '{"essential":true}');
   await insertUser.run('usr_finance', 'finance@bangdream-shop.com', '13800000004', hashPassword('Finance@2026'), '财务对账中心', 'cn', 'FINANCE', 'role_finance', 1, '财**', 'ADULT', 0, '{"essential":true}');
 

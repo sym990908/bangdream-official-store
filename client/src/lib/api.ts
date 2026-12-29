@@ -11,16 +11,16 @@ export class ApiError extends Error {
 }
 
 export function getStoredToken(): string {
-  return localStorage.getItem('aglaia_token') || '';
+  return localStorage.getItem('bd_store_token') || '';
 }
 
 export function setStoredToken(token: string) {
-  if (token) localStorage.setItem('aglaia_token', token);
-  else localStorage.removeItem('aglaia_token');
+  if (token) localStorage.setItem('bd_store_token', token);
+  else localStorage.removeItem('bd_store_token');
 }
 
 export function getStoredSite(): 'cn' | 'global' {
-  const s = localStorage.getItem('aglaia_site');
+  const s = localStorage.getItem('bd_store_site');
   return s === 'global' ? 'global' : 'cn';
 }
 

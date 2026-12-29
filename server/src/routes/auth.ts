@@ -64,7 +64,7 @@ router.post('/auth/otp/send', rateLimit({ windowMs: 60000, max: 12, keyPrefix: '
 });
 
 function setAuthCookie(res: any, token: string) {
-  res.cookie('aglaia_token', token, {
+  res.cookie('bd_store_token', token, {
     httpOnly: true,
     sameSite: 'lax',
     maxAge: 7 * 86400 * 1000,
@@ -297,7 +297,7 @@ router.post('/auth/oauth/:provider', rateLimit({ windowMs: 60000, max: 20, keyPr
 });
 
 router.post('/auth/logout', (_req, res) => {
-  res.clearCookie('aglaia_token');
+  res.clearCookie('bd_store_token');
   res.json({ ok: true });
 });
 

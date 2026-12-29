@@ -2,7 +2,7 @@
 
 **公共请求头**：
 - `X-Site-Code`: `cn` | `global`（生产环境可由 Nginx 按域名自动注入）
-- `Authorization`: `Bearer <JWT>`（同时支持 `HttpOnly` Cookie `aglaia_token`）
+- `Authorization`: `Bearer <JWT>`（同时支持 `HttpOnly` Cookie `bd_store_token`）
 - `Idempotency-Key`: 下单写操作建议传入唯一 UUID 防止弱网重复下单
 
 ---

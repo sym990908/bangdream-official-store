@@ -123,8 +123,8 @@ export function authOptional(req: Request, _res: Response, next: NextFunction) {
   let token = '';
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.slice(7).trim();
-  } else if (req.cookies?.aglaia_token) {
-    token = req.cookies.aglaia_token;
+  } else if (req.cookies?.bd_store_token) {
+    token = req.cookies.bd_store_token;
   }
   if (!token) {
     next();

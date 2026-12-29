@@ -12,7 +12,7 @@ export function GdprBanner() {
       setVisible(false);
       return;
     }
-    const saved = localStorage.getItem('aglaia_gdpr_consent');
+    const saved = localStorage.getItem('bd_gdpr_consent');
     if (!saved) setVisible(true);
   }, [bootstrap?.site?.gdprEnabled]);
 
@@ -20,7 +20,7 @@ export function GdprBanner() {
 
   const saveConsent = async (analytics: boolean, marketing: boolean) => {
     const payload = { essential: true, analytics, marketing, updatedAt: new Date().toISOString() };
-    localStorage.setItem('aglaia_gdpr_consent', JSON.stringify(payload));
+    localStorage.setItem('bd_gdpr_consent', JSON.stringify(payload));
     setVisible(false);
     if (user) {
       try {

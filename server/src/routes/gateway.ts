@@ -302,7 +302,7 @@ router.post('/api/payments/sandbox/simulate', requireAuth, async (req, res) => {
     wechat: 'WX4200',
     alipay: 'ALI2026',
     unionpay: 'UP900',
-    stripe: 'pi_3Aglaia',
+    stripe: 'pi_3BangDream',
     paypal: 'PP-8AG',
     card: 'ch_3Card',
     apple_pay: 'ap_3Pay',

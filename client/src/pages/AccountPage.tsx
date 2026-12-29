@@ -166,7 +166,7 @@ export function AccountPage() {
         body: {
           invoiceType: ord.siteCode === 'global' ? 'OVERSEAS_RECEIPT' : 'PERSONAL',
           title,
-          email: user.email || 'receipt@aglaia.local',
+          email: user.email || 'receipt@bangdream-shop.local',
         },
       });
       notify(`发票申请 ${r.invoiceNo} 已提交财务开票`, 'success');

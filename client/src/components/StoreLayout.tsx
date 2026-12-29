@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Check,
+  ChevronDown,
   Gamepad2,
   Globe,
   Home,
@@ -17,7 +19,19 @@ import { AuthModal } from './AuthModal';
 import { CharacterBindModal } from './CharacterBindModal';
 import { SupportWidget } from './SupportWidget';
 import { GdprBanner } from './GdprBanner';
-import type { CurrencyCode, LocaleCode } from '@shared/types';
+import type { LocaleCode } from '@shared/types';
+
+const LANGUAGE_OPTIONS: Array<{
+  code: LocaleCode;
+  label: string;
+  currency: string;
+  regionHint: string;
+}> = [
+  { code: 'zh-CN', label: '简体中文', currency: 'CNY', regionHint: '中国大陆站 · ¥' },
+  { code: 'en-US', label: 'English', currency: 'USD', regionHint: 'Global · $' },
+  { code: 'ja-JP', label: '日本語', currency: 'JPY', regionHint: 'Global · ¥' },
+  { code: 'zh-TW', label: '繁體中文', currency: 'USD', regionHint: '海外站 · $' },
+];
 
 export function StoreLayout() {
   const {
@@ -28,9 +42,7 @@ export function StoreLayout() {
     user,
     defaultBinding,
     cartCount,
-    switchSite,
     setLocale,
-    setCurrency,
     setAuthModalOpen,
     setBindModalOpen,
     t,
@@ -39,7 +51,22 @@ export function StoreLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchQ, setSearchQ] = useState('');
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement>(null);
   const isZh = locale.startsWith('zh');
+  const isStaff = Boolean(user && user.role !== 'CUSTOMER');
+  const currentLang = LANGUAGE_OPTIONS.find((item) => item.code === locale) || LANGUAGE_OPTIONS[0];
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(event.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [langMenuOpen]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,63 +106,74 @@ export function StoreLayout() {
             )}
           </div>
 
-          {/* Right region / locale / currency / admin controls */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="inline-flex items-center rounded-full bg-white p-0.5 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          {/* Unified, Minimalist Language Switcher (+ Staff-Only Admin Pill) */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative" ref={langMenuRef}>
               <button
                 type="button"
-                onClick={() => switchSite('cn')}
-                className={`px-2.5 py-0.5 rounded-full font-semibold transition-all ${
-                  siteCode === 'cn' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                🇨🇳 {t('site.cn')}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchSite('global')}
-                className={`px-2.5 py-0.5 rounded-full font-semibold transition-all ${
-                  siteCode === 'global' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                🌐 {t('site.global')}
-              </button>
-            </div>
-
-            <div className="hidden sm:flex items-center gap-1 text-slate-600">
-              <Globe className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                value={locale}
-                onChange={(e) => setLocale(e.target.value as LocaleCode)}
-                className="bg-transparent font-medium outline-none cursor-pointer hover:text-slate-900"
+                onClick={() => setLangMenuOpen((v) => !v)}
+                aria-haspopup="listbox"
+                aria-expanded={langMenuOpen}
                 aria-label="Language"
+                className="h-7 px-3 rounded-full bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_2px_rgba(15,23,42,0.03)] inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 transition-all"
               >
-                {(site?.supportedLocales || ['zh-CN', 'en-US']).map((l) => (
-                  <option key={l} value={l}>
-                    {l === 'zh-CN' ? '简体中文' : l === 'zh-TW' ? '繁體中文' : l === 'en-US' ? 'English' : '日本語'}
-                  </option>
-                ))}
-              </select>
+                <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="leading-none">{currentLang.label}</span>
+                <span className="text-slate-300 leading-none">·</span>
+                <span className="text-slate-500 font-medium leading-none">{currency}</span>
+                <ChevronDown
+                  className={`w-3 h-3 text-slate-400 shrink-0 transition-transform ${
+                    langMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {langMenuOpen && (
+                <div
+                  role="listbox"
+                  className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white border border-slate-200/90 shadow-lg shadow-slate-900/5 p-1 z-50"
+                >
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const active = opt.code === locale;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => {
+                          setLangMenuOpen(false);
+                          if (opt.code !== locale) setLocale(opt.code);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                          active
+                            ? 'bg-rose-50/80 text-[#E11D64]'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex flex-col">
+                          <span className="text-xs font-semibold leading-tight">{opt.label}</span>
+                          <span className="text-[10px] text-slate-400 font-medium mt-0.5">
+                            {opt.regionHint} {opt.currency}
+                          </span>
+                        </div>
+                        {active && <Check className="w-3.5 h-3.5 text-[#E11D64] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-              className="bg-white border border-slate-200 rounded-md px-1.5 py-0.5 text-slate-700 font-semibold outline-none cursor-pointer"
-              aria-label="Currency"
-            >
-              {(site?.supportedCurrencies || ['CNY']).map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-
-            <Link
-              to="/admin"
-              className="hidden md:inline-flex items-center gap-1 text-slate-500 hover:text-[#E11D64] font-semibold transition-colors pl-2 border-l border-slate-200"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span>{t('nav.admin')}</span>
-            </Link>
+            {isStaff && (
+              <Link
+                to="/admin"
+                className="h-7 px-3 rounded-full bg-rose-50/80 hover:bg-rose-100/80 border border-rose-200/70 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#E11D64] transition-colors"
+              >
+                <Settings className="w-3.5 h-3.5 shrink-0" />
+                <span className="leading-none">{t('nav.admin')}</span>
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -347,7 +385,11 @@ export function StoreLayout() {
               <Link to="/coupons" className="hover:text-slate-900">{isZh ? '领券中心' : 'Coupons'}</Link>
               <Link to="/redeem" className="hover:text-slate-900">{isZh ? 'CDK兑换' : 'Redeem'}</Link>
               <Link to="/account?tab=security" className="hover:text-slate-900">{isZh ? '隐私与合规' : 'Privacy'}</Link>
-              <Link to="/admin" className="text-[#E11D64] hover:underline font-semibold">{isZh ? '运营中台' : 'Admin'}</Link>
+              {isStaff && (
+                <Link to="/admin" className="text-[#E11D64] hover:underline font-semibold">
+                  {isZh ? '运营中台' : 'Admin'}
+                </Link>
+              )}
             </div>
           </div>
         </div>

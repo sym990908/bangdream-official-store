@@ -43,8 +43,8 @@ npm run test:e2e
 ## 3. 国内/海外多域名与高并发生产云资源方案 (1万–5万 QPS 弹性扩展)
 
 1. **边缘加速与静态资源**：
-   - 国内站 (`cn.store.aglaia.com`)：阿里云 CDN / 腾讯云 EdgeOne + 高防 DDoS + WAF；需配置已备案域名与 SSL 证书。
-   - 海外站 (`global.store.aglaia.com`)：Cloudflare Enterprise / AWS CloudFront 就近边缘缓存（静态资源缓存命中率 >98%，首屏加载 ≤ 1.2s）。
+   - 国内站 (`cn.store.bangdream-shop.com`)：阿里云 CDN / 腾讯云 EdgeOne + 高防 DDoS + WAF；需配置已备案域名与 SSL 证书。
+   - 海外站 (`global.store.bangdream-shop.com`)：Cloudflare Enterprise / AWS CloudFront 就近边缘缓存（静态资源缓存命中率 >98%，首屏加载 ≤ 1.2s）。
 2. **容器化无状态应用层**：
    - 使用附带 `Dockerfile` + `docker-compose.yml` 部署至 Kubernetes / ECS 弹性伸缩组；大促活动前按 CPU/QPS 指标自动扩容至 8~32 Pod。
 3. **数据层与缓存层（大促升级建议）**：
