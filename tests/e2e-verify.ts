@@ -18,7 +18,7 @@ async function runTests() {
   const { cancelExpiredOrders } = await import('../server/src/services/fulfillment');
   const { getDb } = await import('../server/src/db');
 
-  const app = createApp();
+  const app = await createApp();
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const addr = server.address() as { port: number };
@@ -304,13 +304,15 @@ async function runTests() {
     site: 'cn',
     body: { items: [{ skuId: 'sku_star_300', quantity: 1 }], paymentChannel: 'wechat' },
   });
-  getDb().prepare(`UPDATE orders SET expires_at = datetime('now', '-5 minutes') WHERE id = ?`).run(unpaidOrd.json.order.id);
-  const cancelledCount = cancelExpiredOrders();
+  await getDb()
+    .prepare(`UPDATE orders SET expires_at = ? WHERE id = ?`)
+    .run(new Date(Date.now() - 5 * 60 * 1000).toISOString(), unpaidOrd.json.order.id);
+  const cancelledCount = await cancelExpiredOrders();
   assert.strictEqual(cancelledCount, 1);
   console.log('✓ 10. RBAC isolation, Finance CSV audit log & timeout auto-cancel verified');
 
   server.close();
-  try { getDb().close(); } catch {}
+  try { await getDb().close(); } catch {}
   for (const suffix of ['', '-wal', '-shm']) {
     if (fs.existsSync(`${TEST_DB}${suffix}`)) {
       try { fs.unlinkSync(`${TEST_DB}${suffix}`); } catch {}

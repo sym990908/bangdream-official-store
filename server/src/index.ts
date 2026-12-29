@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import fs from 'fs';
 import { config } from './config';
-import { getDb } from './db';
+import { getDb, initDb } from './db';
 import { seedDatabaseIfEmpty } from './seed';
 import { authOptional, siteResolver } from './middleware';
 import authRoutes from './routes/auth';
@@ -14,9 +14,9 @@ import gatewayRoutes from './routes/gateway';
 import adminRoutes from './routes/admin';
 import { startBackgroundWorkers } from './services/fulfillment';
 
-export function createApp() {
-  getDb();
-  seedDatabaseIfEmpty();
+export async function createApp() {
+  await initDb();
+  await seedDatabaseIfEmpty();
 
   const app = express();
   app.set('trust proxy', 1);
@@ -40,15 +40,20 @@ export function createApp() {
   app.use(authOptional);
 
   // Health Check & Runtime Diagnostics (PRD 5.4)
-  app.get('/api/health', (_req, res) => {
-    const db = getDb();
-    const ok = db.prepare('SELECT 1 as ok').get();
-    res.json({
-      status: 'ok',
-      service: 'bangdream-official-store',
-      db: Boolean(ok),
-      timestamp: new Date().toISOString(),
-    });
+  app.get('/api/health', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const ok = await db.prepare('SELECT 1 as ok').get();
+      res.json({
+        status: 'ok',
+        service: 'bangdream-official-store',
+        db: Boolean(ok),
+        dialect: db.dialect,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Modular API Routers
@@ -83,11 +88,16 @@ export function createApp() {
 }
 
 if (require.main === module) {
-  const app = createApp();
-  startBackgroundWorkers();
-  const host = process.env.HOST || '0.0.0.0';
-  app.listen(config.port, host, () => {
-    console.log(`[BanG Dream! STORE] API Server listening on http://${host}:${config.port}`);
-    console.log(`[BanG Dream! STORE] CN Host: ${config.cnSiteHost} | Global Host: ${config.globalSiteHost}`);
+  (async () => {
+    const app = await createApp();
+    startBackgroundWorkers();
+    const host = process.env.HOST || '0.0.0.0';
+    app.listen(config.port, host, () => {
+      console.log(`[BanG Dream! STORE] API Server listening on http://${host}:${config.port}`);
+      console.log(`[BanG Dream! STORE] CN Host: ${config.cnSiteHost} | Global Host: ${config.globalSiteHost}`);
+    });
+  })().catch((err) => {
+    console.error('[Fatal] Failed to start server:', err);
+    process.exit(1);
   });
 }

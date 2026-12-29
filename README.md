@@ -10,11 +10,12 @@
 
 ## 免费云部署方案（GitHub + Render + Cloudflare + Supabase）
 
-### 1. 一键部署到 Render（免费层）
-项目已内置 [`render.yaml`](render.yaml) 与 [`Dockerfile`](Dockerfile)（Node 22）：
-1. 登录 [Render Dashboard](https://dashboard.render.com) → **New +** → **Blueprint**
+### 1. 一键部署到 Render（免费层）+ Supabase PostgreSQL（免费持久化）
+项目已内置 [`render.yaml`](render.yaml) 与 [`Dockerfile`](Dockerfile)（Node 22），原生支持 **Supabase PostgreSQL 17 (`DATABASE_URL`)** 并在未配置时自动回退本地 SQLite：
+1. 登录 [Render Dashboard](https://dashboard.render.com) → **New +** → **Blueprint**（或点击一键部署链接）
 2. 连接本 GitHub 仓库 → Render 自动识别 `render.yaml`（`plan: free`，区域 `singapore`，自动生成全部加密密钥）
-3. 点击 **Apply**，约 3 分钟即可获得公网 HTTPS 访问地址（`/` 为 C 端商城，`/admin` 为运营后台，`/api/health` 为健康探针）
+3. 在提示的 `DATABASE_URL` 环境变量中填入 Supabase 项目的 **Session Pooler (IPv4)** 连接串（Supabase Dashboard → 顶部 **Connect** → **Session pooler**）
+4. 点击 **Apply**，约 3 分钟完成构建并自动初始化全部演示数据；访问 `/api/health` 显示 `"dialect": "postgres"` 即表示已连上 Supabase 持久化数据库！
 
 ### 2. 接入 Cloudflare（免费全球 CDN + 防休眠）
 - **自定义域名加速**：在 Cloudflare DNS 添加 `CNAME` 指向你的 `*.onrender.com`（开启橙色云代理）即可获得全球 CDN + WAF + 免费 SSL。

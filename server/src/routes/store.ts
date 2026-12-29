@@ -1,9 +1,8 @@
-import { Router } from 'express';
 import crypto from 'crypto';
 import { getDb, writeAuditLog } from '../db';
 import { config } from '../config';
 import { consumeCaptchaPass, generateOrderNo, rateLimit } from '../security';
-import { requireAuth } from '../middleware';
+import { createAsyncRouter, requireAuth } from '../middleware';
 import {
   resolveSkuPriceMinor,
   type CurrencyCode,
@@ -13,11 +12,11 @@ import {
 } from '../../../shared/types';
 import { executeSandboxGameDeliver, manualRedeliverOrder } from '../services/fulfillment';
 
-const router = Router();
+const router = createAsyncRouter();
 
-function getCurrencies(): CurrencyConfig[] {
+async function getCurrencies(): Promise<CurrencyConfig[]> {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM currencies').all() as any[];
+  const rows = (await db.prepare('SELECT * FROM currencies').all()) as any[];
   return rows.map((r) => ({
     code: r.code as CurrencyCode,
     symbol: r.symbol,
@@ -43,45 +42,49 @@ function convertMinorAmount(
   return to.decimals === 0 ? Math.round(toMajor) : Math.round(toMajor * Math.pow(10, to.decimals));
 }
 
-export function hydrateProduct(row: any, includeDisabledSkus = false): Product {
+export async function hydrateProduct(row: any, includeDisabledSkus = false): Promise<Product> {
   const db = getDb();
-  const skuRows = db
+  const skuRows = (await db
     .prepare(
       includeDisabledSkus
         ? 'SELECT * FROM product_skus WHERE product_id = ? ORDER BY id ASC'
         : `SELECT * FROM product_skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY id ASC`
     )
-    .all(row.id) as any[];
+    .all(row.id)) as any[];
 
-  const skus: ProductSku[] = skuRows.map((s) => {
-    let availableCdkCount: number | undefined;
-    let effectiveStock = Number(s.stock);
-    if (row.product_type === 'CDK') {
-      const c = db
-        .prepare(`SELECT COUNT(*) as cnt FROM cdk_inventory WHERE sku_id = ? AND status = 'AVAILABLE'`)
-        .get(s.id) as { cnt: number };
-      availableCdkCount = c.cnt;
-      effectiveStock = Math.min(effectiveStock, c.cnt);
-    }
-    return {
-      id: s.id,
-      productId: s.product_id,
-      skuCode: s.sku_code,
-      name: JSON.parse(s.name_json),
-      attributes: JSON.parse(s.attributes_json || '{}'),
-      prices: JSON.parse(s.prices_json),
-      originalPrices: JSON.parse(s.original_prices_json || '{}'),
-      stock: effectiveStock,
-      reservedStock: Number(s.reserved_stock || 0),
-      weightGrams: Number(s.weight_grams || 0),
-      gameItemPayload: JSON.parse(s.game_item_payload_json || '[]'),
-      status: s.status,
-      availableCdkCount,
-    };
-  });
+  const skus: ProductSku[] = await Promise.all(
+    skuRows.map(async (s) => {
+      let availableCdkCount: number | undefined;
+      let effectiveStock = Number(s.stock);
+      if (row.product_type === 'CDK') {
+        const c = (await db
+          .prepare(`SELECT COUNT(*) as cnt FROM cdk_inventory WHERE sku_id = ? AND status = 'AVAILABLE'`)
+          .get(s.id)) as { cnt: number };
+        availableCdkCount = Number(c.cnt);
+        effectiveStock = Math.min(effectiveStock, availableCdkCount);
+      }
+      return {
+        id: s.id,
+        productId: s.product_id,
+        skuCode: s.sku_code,
+        name: JSON.parse(s.name_json),
+        attributes: JSON.parse(s.attributes_json || '{}'),
+        prices: JSON.parse(s.prices_json),
+        originalPrices: JSON.parse(s.original_prices_json || '{}'),
+        stock: effectiveStock,
+        reservedStock: Number(s.reserved_stock || 0),
+        weightGrams: Number(s.weight_grams || 0),
+        gameItemPayload: JSON.parse(s.game_item_payload_json || '[]'),
+        status: s.status,
+        availableCdkCount,
+      };
+    })
+  );
 
-  const catRow = db.prepare('SELECT name_json FROM categories WHERE id = ?').get(row.category_id) as any;
-  const gameRow = row.game_id ? (db.prepare('SELECT name_json FROM games WHERE id = ?').get(row.game_id) as any) : null;
+  const catRow = (await db.prepare('SELECT name_json FROM categories WHERE id = ?').get(row.category_id)) as any;
+  const gameRow = row.game_id
+    ? ((await db.prepare('SELECT name_json FROM games WHERE id = ?').get(row.game_id)) as any)
+    : null;
 
   return {
     id: row.id,
@@ -139,28 +142,28 @@ function serializeSite(row: any) {
 }
 
 // --- 1. Bootstrap (Site Config, Currencies, Taxes, Categories, Games, Page Decoration, i18n) ---
-router.get('/store/bootstrap', (req, res) => {
+router.get('/store/bootstrap', async (req, res) => {
   const db = getDb();
-  const sites = (db.prepare('SELECT * FROM sites').all() as any[]).map(serializeSite);
+  const sites = ((await db.prepare('SELECT * FROM sites').all()) as any[]).map(serializeSite);
   const currentSite = sites.find((s) => s.code === req.siteCode) || sites[0];
-  const currencies = getCurrencies();
-  const taxRates = db.prepare('SELECT * FROM tax_rates WHERE active = 1').all();
-  const categories = (db.prepare('SELECT * FROM categories WHERE active = 1 ORDER BY sort_order ASC').all() as any[]).map((c) => ({
+  const currencies = await getCurrencies();
+  const taxRates = await db.prepare('SELECT * FROM tax_rates WHERE active = 1').all();
+  const categories = ((await db.prepare('SELECT * FROM categories WHERE active = 1 ORDER BY sort_order ASC').all()) as any[]).map((c) => ({
     id: c.id,
     slug: c.slug,
     productType: c.product_type,
     name: JSON.parse(c.name_json),
     sortOrder: c.sort_order,
   }));
-  const games = (db.prepare(`SELECT id, code, name_json, servers_json, status FROM games WHERE status = 'ACTIVE'`).all() as any[]).map((g) => ({
+  const games = ((await db.prepare(`SELECT id, code, name_json, servers_json, status FROM games WHERE status = 'ACTIVE'`).all()) as any[]).map((g) => ({
     id: g.id,
     code: g.code,
     name: JSON.parse(g.name_json),
     servers: JSON.parse(g.servers_json),
   }));
-  const decRow = db.prepare('SELECT config_json FROM page_decorations WHERE site_code = ?').get(currentSite.code) as any;
+  const decRow = (await db.prepare('SELECT config_json FROM page_decorations WHERE site_code = ?').get(currentSite.code)) as any;
   const decoration = decRow ? JSON.parse(decRow.config_json) : null;
-  const shippingTemplates = (db.prepare('SELECT * FROM shipping_templates WHERE site_code = ? AND active = 1').all(currentSite.code) as any[]).map((t) => ({
+  const shippingTemplates = ((await db.prepare('SELECT * FROM shipping_templates WHERE site_code = ? AND active = 1').all(currentSite.code)) as any[]).map((t) => ({
     id: t.id,
     name: JSON.parse(t.name_json),
     siteCode: t.site_code,
@@ -172,7 +175,7 @@ router.get('/store/bootstrap', (req, res) => {
     tariffNotice: JSON.parse(t.tariff_notice_json),
   }));
   const i18nOverrides: Record<string, Record<string, string>> = {};
-  const i18nRows = db.prepare('SELECT locale, t_key, t_value FROM i18n_translations').all() as any[];
+  const i18nRows = (await db.prepare('SELECT locale, t_key, t_value FROM i18n_translations').all()) as any[];
   for (const r of i18nRows) {
     if (!i18nOverrides[r.locale]) i18nOverrides[r.locale] = {};
     i18nOverrides[r.locale][r.t_key] = r.t_value;
@@ -192,7 +195,7 @@ router.get('/store/bootstrap', (req, res) => {
 });
 
 // --- 2. Product Catalog & Detail ---
-router.get('/products', rateLimit({ windowMs: 60000, max: 180, keyPrefix: 'products' }), (req, res) => {
+router.get('/products', rateLimit({ windowMs: 60000, max: 180, keyPrefix: 'products' }), async (req, res) => {
   const db = getDb();
   const { q, type, category, gameId, band, flash, sort = 'popular', minPrice, maxPrice, currency } = req.query;
   const siteScopeTarget = req.siteCode === 'cn' ? 'CN' : 'GLOBAL';
@@ -220,22 +223,19 @@ router.get('/products', rateLimit({ windowMs: 60000, max: 180, keyPrefix: 'produ
     conditions.push('is_flash_sale = 1');
   }
 
-  const rows = db.prepare(`SELECT * FROM products WHERE ${conditions.join(' AND ')} ORDER BY sort_order ASC, sales_count DESC`).all(...params) as any[];
-  const site = serializeSite(db.prepare('SELECT * FROM sites WHERE code = ?').get(req.siteCode));
-  const currencies = getCurrencies();
-  const targetCurrency = (String(currency || site.defaultCurrency) as CurrencyCode);
+  const rows = (await db
+    .prepare(`SELECT * FROM products WHERE ${conditions.join(' AND ')} ORDER BY sort_order ASC, sales_count DESC`)
+    .all(...params)) as any[];
+  const site = serializeSite(await db.prepare('SELECT * FROM sites WHERE code = ?').get(req.siteCode));
+  const currencies = await getCurrencies();
+  const targetCurrency = String(currency || site.defaultCurrency) as CurrencyCode;
 
-  let products = rows.map((r) => hydrateProduct(r));
+  let products = await Promise.all(rows.map((r) => hydrateProduct(r)));
 
   if (q && String(q).trim()) {
     const needle = String(q).trim().toLowerCase();
     products = products.filter((p) => {
-      const hay = [
-        ...Object.values(p.title),
-        ...Object.values(p.subtitle),
-        ...p.tags,
-        p.slug,
-      ]
+      const hay = [...Object.values(p.title), ...Object.values(p.subtitle), ...p.tags, p.slug]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
@@ -270,130 +270,137 @@ router.get('/products', rateLimit({ windowMs: 60000, max: 180, keyPrefix: 'produ
   res.json({ products, total: products.length });
 });
 
-router.get('/products/:slugOrId', (req, res) => {
+router.get('/products/:slugOrId', async (req, res) => {
   const db = getDb();
   const key = String(req.params.slugOrId);
-  const row = db.prepare('SELECT * FROM products WHERE slug = ? OR id = ?').get(key, key) as any;
+  const row = (await db.prepare('SELECT * FROM products WHERE slug = ? OR id = ?').get(key, key)) as any;
   if (!row) {
     res.status(404).json({ error: 'PRODUCT_NOT_FOUND', message: '商品不存在或已下架' });
     return;
   }
-  res.json({ product: hydrateProduct(row) });
+  res.json({ product: await hydrateProduct(row) });
 });
 
 // --- 3. Shopping Cart ---
-router.get('/cart', requireAuth, (req, res) => {
+router.get('/cart', requireAuth, async (req, res) => {
   const db = getDb();
-  const rows = db
+  const rows = (await db
     .prepare('SELECT * FROM cart_items WHERE user_id = ? AND site_code = ? ORDER BY updated_at DESC')
-    .all(req.user!.id, req.siteCode) as any[];
+    .all(req.user!.id, req.siteCode)) as any[];
 
-  const items = rows.map((ci) => {
-    const prodRow = db.prepare('SELECT * FROM products WHERE id = ?').get(ci.product_id) as any;
-    const product = prodRow ? hydrateProduct(prodRow) : null;
-    const sku = product?.skus.find((s) => s.id === ci.sku_id) || null;
-    const isValid = Boolean(
-      product &&
-        product.status === 'ACTIVE' &&
-        sku &&
-        sku.status === 'ACTIVE' &&
-        sku.stock >= ci.quantity
-    );
-    const invalidReason = !product || product.status !== 'ACTIVE'
-      ? '商品已下架'
-      : !sku || sku.status !== 'ACTIVE'
-      ? '规格已停售'
-      : sku.stock < ci.quantity
-      ? `库存不足（仅剩 ${sku.stock} 件）`
-      : '';
+  const items = await Promise.all(
+    rows.map(async (ci) => {
+      const prodRow = (await db.prepare('SELECT * FROM products WHERE id = ?').get(ci.product_id)) as any;
+      const product = prodRow ? await hydrateProduct(prodRow) : null;
+      const sku = product?.skus.find((s) => s.id === ci.sku_id) || null;
+      const isValid = Boolean(
+        product && product.status === 'ACTIVE' && sku && sku.status === 'ACTIVE' && sku.stock >= ci.quantity
+      );
+      const invalidReason = !product || product.status !== 'ACTIVE'
+        ? '商品已下架'
+        : !sku || sku.status !== 'ACTIVE'
+        ? '规格已停售'
+        : sku.stock < ci.quantity
+        ? `库存不足（仅剩 ${sku.stock} 件）`
+        : '';
 
-    return {
-      id: ci.id,
-      productId: ci.product_id,
-      skuId: ci.sku_id,
-      quantity: ci.quantity,
-      selected: Boolean(ci.selected) && isValid,
-      isValid,
-      invalidReason,
-      product,
-      sku,
-    };
-  });
+      return {
+        id: ci.id,
+        productId: ci.product_id,
+        skuId: ci.sku_id,
+        quantity: ci.quantity,
+        selected: Boolean(ci.selected) && isValid,
+        isValid,
+        invalidReason,
+        product,
+        sku,
+      };
+    })
+  );
 
   res.json({ items });
 });
 
-router.post('/cart', requireAuth, (req, res) => {
+router.post('/cart', requireAuth, async (req, res) => {
   const { productId, skuId, quantity = 1 } = req.body || {};
   const qty = Math.max(1, Math.min(99, Number(quantity || 1)));
   const db = getDb();
-  const prodRow = db.prepare(`SELECT * FROM products WHERE id = ? AND status = 'ACTIVE'`).get(String(productId || '')) as any;
+  const prodRow = (await db
+    .prepare(`SELECT * FROM products WHERE id = ? AND status = 'ACTIVE'`)
+    .get(String(productId || ''))) as any;
   if (!prodRow) {
     res.status(404).json({ error: 'PRODUCT_UNAVAILABLE', message: '商品不存在或已下架' });
     return;
   }
-  const prod = hydrateProduct(prodRow);
+  const prod = await hydrateProduct(prodRow);
   const sku = prod.skus.find((s) => s.id === skuId);
   if (!sku || sku.stock < qty) {
     res.status(400).json({ error: 'INSUFFICIENT_STOCK', message: '该规格库存不足' });
     return;
   }
 
-  const existing = db
+  const existing = (await db
     .prepare('SELECT * FROM cart_items WHERE user_id = ? AND site_code = ? AND sku_id = ?')
-    .get(req.user!.id, req.siteCode, sku.id) as any;
+    .get(req.user!.id, req.siteCode, sku.id)) as any;
 
   if (existing) {
     const newQty = Math.min(sku.stock, existing.quantity + qty);
-    db.prepare('UPDATE cart_items SET quantity = ?, selected = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(
-      newQty,
-      existing.id
-    );
+    await db
+      .prepare('UPDATE cart_items SET quantity = ?, selected = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(newQty, existing.id);
     res.json({ ok: true, id: existing.id, quantity: newQty });
   } else {
     const id = `ci_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    db.prepare(`
-      INSERT INTO cart_items (id, user_id, site_code, product_id, sku_id, quantity, selected)
-      VALUES (?, ?, ?, ?, ?, ?, 1)
-    `).run(id, req.user!.id, req.siteCode, prod.id, sku.id, qty);
+    await db
+      .prepare(`
+        INSERT INTO cart_items (id, user_id, site_code, product_id, sku_id, quantity, selected)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+      `)
+      .run(id, req.user!.id, req.siteCode, prod.id, sku.id, qty);
     res.status(201).json({ ok: true, id, quantity: qty });
   }
 });
 
-router.patch('/cart/:id', requireAuth, (req, res) => {
+router.patch('/cart/:id', requireAuth, async (req, res) => {
   const { quantity, selected } = req.body || {};
   const db = getDb();
-  const row = db.prepare('SELECT * FROM cart_items WHERE id = ? AND user_id = ?').get(String(req.params.id), req.user!.id) as any;
+  const row = (await db
+    .prepare('SELECT * FROM cart_items WHERE id = ? AND user_id = ?')
+    .get(String(req.params.id), req.user!.id)) as any;
   if (!row) {
     res.status(404).json({ error: 'NOT_FOUND' });
     return;
   }
   if (quantity !== undefined) {
     const q = Math.max(1, Math.min(99, Number(quantity)));
-    db.prepare('UPDATE cart_items SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(q, row.id);
+    await db.prepare('UPDATE cart_items SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(q, row.id);
   }
   if (selected !== undefined) {
-    db.prepare('UPDATE cart_items SET selected = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(selected ? 1 : 0, row.id);
+    await db
+      .prepare('UPDATE cart_items SET selected = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(selected ? 1 : 0, row.id);
   }
   res.json({ ok: true });
 });
 
-router.delete('/cart/:id', requireAuth, (req, res) => {
+router.delete('/cart/:id', requireAuth, async (req, res) => {
   const db = getDb();
-  db.prepare('DELETE FROM cart_items WHERE id = ? AND user_id = ?').run(String(req.params.id), req.user!.id);
+  await db.prepare('DELETE FROM cart_items WHERE id = ? AND user_id = ?').run(String(req.params.id), req.user!.id);
   res.json({ ok: true });
 });
 
-router.post('/cart/clean-invalid', requireAuth, (req, res) => {
+router.post('/cart/clean-invalid', requireAuth, async (req, res) => {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM cart_items WHERE user_id = ? AND site_code = ?').all(req.user!.id, req.siteCode) as any[];
+  const rows = (await db
+    .prepare('SELECT * FROM cart_items WHERE user_id = ? AND site_code = ?')
+    .all(req.user!.id, req.siteCode)) as any[];
   let removed = 0;
   for (const ci of rows) {
-    const prodRow = db.prepare('SELECT * FROM products WHERE id = ?').get(ci.product_id) as any;
-    const prod = prodRow ? hydrateProduct(prodRow) : null;
+    const prodRow = (await db.prepare('SELECT * FROM products WHERE id = ?').get(ci.product_id)) as any;
+    const prod = prodRow ? await hydrateProduct(prodRow) : null;
     const sku = prod?.skus.find((s) => s.id === ci.sku_id);
     if (!prod || prod.status !== 'ACTIVE' || !sku || sku.stock < ci.quantity) {
-      db.prepare('DELETE FROM cart_items WHERE id = ?').run(ci.id);
+      await db.prepare('DELETE FROM cart_items WHERE id = ?').run(ci.id);
       removed++;
     }
   }
@@ -401,15 +408,15 @@ router.post('/cart/clean-invalid', requireAuth, (req, res) => {
 });
 
 // --- 4. Addresses (CN Domestic & Global International) ---
-router.get('/addresses', requireAuth, (req, res) => {
+router.get('/addresses', requireAuth, async (req, res) => {
   const db = getDb();
-  const rows = db
+  const rows = await db
     .prepare('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC')
     .all(req.user!.id);
   res.json({ addresses: rows });
 });
 
-router.post('/addresses', requireAuth, (req, res) => {
+router.post('/addresses', requireAuth, async (req, res) => {
   const b = req.body || {};
   if (!b.recipientName || !b.phone || !b.addressLine1 || !b.city) {
     res.status(400).json({ error: 'INVALID_ADDRESS', message: '请填写完整的收件人、电话、城市与详细地址' });
@@ -418,50 +425,52 @@ router.post('/addresses', requireAuth, (req, res) => {
   const db = getDb();
   const id = `addr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   if (b.isDefault) {
-    db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(req.user!.id);
+    await db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(req.user!.id);
   }
-  db.prepare(`
-    INSERT INTO addresses (
-      id, user_id, region_type, recipient_name, phone, country_code, country_name,
-      state_province, city, district, address_line1, address_line2, postal_code, is_default
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    req.user!.id,
-    b.regionType || (b.countryCode === 'CN' ? 'CN' : 'GLOBAL'),
-    String(b.recipientName).trim(),
-    String(b.phone).trim(),
-    String(b.countryCode || 'CN').toUpperCase(),
-    String(b.countryName || (b.countryCode === 'CN' ? '中国大陆' : 'United States')),
-    String(b.stateProvince || ''),
-    String(b.city).trim(),
-    String(b.district || ''),
-    String(b.addressLine1).trim(),
-    String(b.addressLine2 || ''),
-    String(b.postalCode || ''),
-    b.isDefault ? 1 : 0
-  );
-  const created = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
+  await db
+    .prepare(`
+      INSERT INTO addresses (
+        id, user_id, region_type, recipient_name, phone, country_code, country_name,
+        state_province, city, district, address_line1, address_line2, postal_code, is_default
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      id,
+      req.user!.id,
+      b.regionType || (b.countryCode === 'CN' ? 'CN' : 'GLOBAL'),
+      String(b.recipientName).trim(),
+      String(b.phone).trim(),
+      String(b.countryCode || 'CN').toUpperCase(),
+      String(b.countryName || (b.countryCode === 'CN' ? '中国大陆' : 'United States')),
+      String(b.stateProvince || ''),
+      String(b.city).trim(),
+      String(b.district || ''),
+      String(b.addressLine1).trim(),
+      String(b.addressLine2 || ''),
+      String(b.postalCode || ''),
+      b.isDefault ? 1 : 0
+    );
+  const created = await db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
   res.status(201).json({ address: created });
 });
 
-router.delete('/addresses/:id', requireAuth, (req, res) => {
+router.delete('/addresses/:id', requireAuth, async (req, res) => {
   const db = getDb();
-  db.prepare('DELETE FROM addresses WHERE id = ? AND user_id = ?').run(String(req.params.id), req.user!.id);
+  await db.prepare('DELETE FROM addresses WHERE id = ? AND user_id = ?').run(String(req.params.id), req.user!.id);
   res.json({ ok: true });
 });
 
 // --- 5. Coupons & Promo CDK Redemption ---
-router.get('/coupons', (req, res) => {
+router.get('/coupons', async (req, res) => {
   const db = getDb();
   const nowIso = new Date().toISOString();
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT * FROM coupons WHERE site_code = ? AND status = 'ACTIVE' AND ends_at > ? ORDER BY min_spend_minor ASC`)
-    .all(req.siteCode, nowIso) as any[];
+    .all(req.siteCode, nowIso)) as any[];
 
   const claimedSet = new Set<string>();
   if (req.user) {
-    const uc = db.prepare('SELECT coupon_id FROM user_coupons WHERE user_id = ?').all(req.user.id) as any[];
+    const uc = (await db.prepare('SELECT coupon_id FROM user_coupons WHERE user_id = ?').all(req.user.id)) as any[];
     uc.forEach((r) => claimedSet.add(r.coupon_id));
   }
 
@@ -484,9 +493,11 @@ router.get('/coupons', (req, res) => {
   });
 });
 
-router.post('/coupons/:id/claim', requireAuth, (req, res) => {
+router.post('/coupons/:id/claim', requireAuth, async (req, res) => {
   const db = getDb();
-  const cpn = db.prepare(`SELECT * FROM coupons WHERE id = ? AND status = 'ACTIVE'`).get(String(req.params.id)) as any;
+  const cpn = (await db
+    .prepare(`SELECT * FROM coupons WHERE id = ? AND status = 'ACTIVE'`)
+    .get(String(req.params.id))) as any;
   if (!cpn) {
     res.status(404).json({ error: 'COUPON_NOT_FOUND', message: '优惠券不存在或已结束' });
     return;
@@ -495,20 +506,24 @@ router.post('/coupons/:id/claim', requireAuth, (req, res) => {
     res.status(400).json({ error: 'COUPON_EXHAUSTED', message: '优惠券已被领完' });
     return;
   }
-  const existing = db.prepare('SELECT id FROM user_coupons WHERE user_id = ? AND coupon_id = ?').get(req.user!.id, cpn.id);
+  const existing = await db
+    .prepare('SELECT id FROM user_coupons WHERE user_id = ? AND coupon_id = ?')
+    .get(req.user!.id, cpn.id);
   if (existing) {
     res.status(409).json({ error: 'ALREADY_CLAIMED', message: '您已领取过该优惠券' });
     return;
   }
   const id = `uc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run(id, req.user!.id, cpn.id);
-  db.prepare('UPDATE coupons SET claimed_count = claimed_count + 1 WHERE id = ?').run(cpn.id);
+  await db
+    .prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`)
+    .run(id, req.user!.id, cpn.id);
+  await db.prepare('UPDATE coupons SET claimed_count = claimed_count + 1 WHERE id = ?').run(cpn.id);
   res.status(201).json({ ok: true, userCouponId: id });
 });
 
-router.get('/user/coupons', requireAuth, (req, res) => {
+router.get('/user/coupons', requireAuth, async (req, res) => {
   const db = getDb();
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT uc.*, c.code, c.title_json, c.site_code, c.discount_type, c.discount_value, c.min_spend_minor, c.currency, c.applicable_types_json, c.ends_at
        FROM user_coupons uc
@@ -516,7 +531,7 @@ router.get('/user/coupons', requireAuth, (req, res) => {
        WHERE uc.user_id = ?
        ORDER BY uc.claimed_at DESC`
     )
-    .all(req.user!.id) as any[];
+    .all(req.user!.id)) as any[];
 
   res.json({
     coupons: rows.map((r) => ({
@@ -538,91 +553,109 @@ router.get('/user/coupons', requireAuth, (req, res) => {
 });
 
 // Promo CDK Code Redemption (PRD 4.1.7)
-router.post('/cdk/redeem', requireAuth, rateLimit({ windowMs: 60000, max: 15, keyPrefix: 'cdk_redeem' }), (req, res) => {
-  const { code, bindingId } = req.body || {};
-  const cleanCode = String(code || '').trim().toUpperCase();
-  if (!cleanCode) {
-    res.status(400).json({ error: 'CODE_REQUIRED', message: '请输入兑换码' });
-    return;
-  }
-
-  const db = getDb();
-  const codeRow = db
-    .prepare(
-      `SELECT pc.*, b.title, b.reward_type, b.reward_payload_json, b.game_id, b.expires_at
-       FROM promo_cdk_codes pc
-       JOIN promo_cdk_batches b ON pc.batch_id = b.id
-       WHERE pc.code = ?`
-    )
-    .get(cleanCode) as any;
-
-  if (!codeRow) {
-    res.status(404).json({ error: 'CODE_INVALID', message: '兑换码无效，请检查输入（可试演示码：BANGDREAM-2026-MYGO）' });
-    return;
-  }
-  if (codeRow.status !== 'UNUSED') {
-    res.status(400).json({ error: 'CODE_USED', message: '该兑换码已被使用或已作废' });
-    return;
-  }
-  if (new Date(codeRow.expires_at).getTime() < Date.now()) {
-    res.status(400).json({ error: 'CODE_EXPIRED', message: '该兑换码已过期' });
-    return;
-  }
-
-  const rewardPayload = JSON.parse(codeRow.reward_payload_json);
-
-  if (codeRow.reward_type === 'GAME_ITEM') {
-    let binding: any;
-    if (bindingId) {
-      binding = db.prepare('SELECT * FROM user_game_bindings WHERE id = ? AND user_id = ?').get(bindingId, req.user!.id);
-    } else {
-      binding = db.prepare('SELECT * FROM user_game_bindings WHERE user_id = ? ORDER BY is_default DESC LIMIT 1').get(req.user!.id);
-    }
-    if (!binding) {
-      res.status(400).json({ error: 'BINDING_REQUIRED', message: '请先绑定游戏角色 UID 后再兑换游戏道具码' });
+router.post(
+  '/cdk/redeem',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 15, keyPrefix: 'cdk_redeem' }),
+  async (req, res) => {
+    const { code, bindingId } = req.body || {};
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode) {
+      res.status(400).json({ error: 'CODE_REQUIRED', message: '请输入兑换码' });
       return;
     }
 
-    const deliverRes = executeSandboxGameDeliver({
-      gameId: binding.game_id,
-      serverId: binding.server_id,
-      uid: binding.character_uid,
-      orderNo: `CDK-${cleanCode}`,
-      orderItemId: codeRow.id,
-      items: rewardPayload,
-      forceSuccess: true,
-    });
+    const db = getDb();
+    const codeRow = (await db
+      .prepare(
+        `SELECT pc.*, b.title, b.reward_type, b.reward_payload_json, b.game_id, b.expires_at
+         FROM promo_cdk_codes pc
+         JOIN promo_cdk_batches b ON pc.batch_id = b.id
+         WHERE pc.code = ?`
+      )
+      .get(cleanCode)) as any;
 
-    if (!deliverRes.ok) {
-      res.status(502).json({ error: 'DELIVERY_FAILED', message: deliverRes.error || '游戏服发放失败，请稍后重试' });
+    if (!codeRow) {
+      res
+        .status(404)
+        .json({ error: 'CODE_INVALID', message: '兑换码无效，请检查输入（可试演示码：BANGDREAM-2026-MYGO）' });
+      return;
+    }
+    if (codeRow.status !== 'UNUSED') {
+      res.status(400).json({ error: 'CODE_USED', message: '该兑换码已被使用或已作废' });
+      return;
+    }
+    if (new Date(codeRow.expires_at).getTime() < Date.now()) {
+      res.status(400).json({ error: 'CODE_EXPIRED', message: '该兑换码已过期' });
       return;
     }
 
-    db.prepare(
-      `UPDATE promo_cdk_codes SET status = 'REDEEMED', redeemed_by_user_id = ?, character_uid = ?, redeemed_at = CURRENT_TIMESTAMP WHERE id = ?`
-    ).run(req.user!.id, binding.character_uid, codeRow.id);
-    db.prepare('UPDATE promo_cdk_batches SET redeemed_count = redeemed_count + 1 WHERE id = ?').run(codeRow.batch_id);
+    const rewardPayload = JSON.parse(codeRow.reward_payload_json);
 
-    res.json({
-      ok: true,
-      title: codeRow.title,
-      rewardType: 'GAME_ITEM',
-      rewards: rewardPayload,
-      deliveredTo: `${binding.server_name} · ${binding.character_name} (UID ${binding.character_uid})`,
-    });
-    return;
+    if (codeRow.reward_type === 'GAME_ITEM') {
+      let binding: any;
+      if (bindingId) {
+        binding = await db
+          .prepare('SELECT * FROM user_game_bindings WHERE id = ? AND user_id = ?')
+          .get(bindingId, req.user!.id);
+      } else {
+        binding = await db
+          .prepare('SELECT * FROM user_game_bindings WHERE user_id = ? ORDER BY is_default DESC LIMIT 1')
+          .get(req.user!.id);
+      }
+      if (!binding) {
+        res.status(400).json({ error: 'BINDING_REQUIRED', message: '请先绑定游戏角色 UID 后再兑换游戏道具码' });
+        return;
+      }
+
+      const deliverRes = await executeSandboxGameDeliver({
+        gameId: binding.game_id,
+        serverId: binding.server_id,
+        uid: binding.character_uid,
+        orderNo: `CDK-${cleanCode}`,
+        orderItemId: codeRow.id,
+        items: rewardPayload,
+        forceSuccess: true,
+      });
+
+      if (!deliverRes.ok) {
+        res.status(502).json({ error: 'DELIVERY_FAILED', message: deliverRes.error || '游戏服发放失败，请稍后重试' });
+        return;
+      }
+
+      await db
+        .prepare(
+          `UPDATE promo_cdk_codes SET status = 'REDEEMED', redeemed_by_user_id = ?, character_uid = ?, redeemed_at = CURRENT_TIMESTAMP WHERE id = ?`
+        )
+        .run(req.user!.id, binding.character_uid, codeRow.id);
+      await db
+        .prepare('UPDATE promo_cdk_batches SET redeemed_count = redeemed_count + 1 WHERE id = ?')
+        .run(codeRow.batch_id);
+
+      res.json({
+        ok: true,
+        title: codeRow.title,
+        rewardType: 'GAME_ITEM',
+        rewards: rewardPayload,
+        deliveredTo: `${binding.server_name} · ${binding.character_name} (UID ${binding.character_uid})`,
+      });
+      return;
+    }
+
+    await db
+      .prepare(
+        `UPDATE promo_cdk_codes SET status = 'REDEEMED', redeemed_by_user_id = ?, redeemed_at = CURRENT_TIMESTAMP WHERE id = ?`
+      )
+      .run(req.user!.id, codeRow.id);
+    await db
+      .prepare('UPDATE promo_cdk_batches SET redeemed_count = redeemed_count + 1 WHERE id = ?')
+      .run(codeRow.batch_id);
+    res.json({ ok: true, title: codeRow.title, rewardType: codeRow.reward_type, rewards: rewardPayload });
   }
+);
 
-  // Coupon reward
-  db.prepare(
-    `UPDATE promo_cdk_codes SET status = 'REDEEMED', redeemed_by_user_id = ?, redeemed_at = CURRENT_TIMESTAMP WHERE id = ?`
-  ).run(req.user!.id, codeRow.id);
-  db.prepare('UPDATE promo_cdk_batches SET redeemed_count = redeemed_count + 1 WHERE id = ?').run(codeRow.batch_id);
-  res.json({ ok: true, title: codeRow.title, rewardType: codeRow.reward_type, rewards: rewardPayload });
-});
-
-// --- 6. Checkout Pricing Calculator & Order Creation (with 4-Dim Limits + CN Anti-Addiction + Tax + Shipping) ---
-function computeCheckoutPlan(params: {
+// --- 6. Checkout Pricing Calculator & Order Creation ---
+async function computeCheckoutPlan(params: {
   user: any;
   siteCode: 'cn' | 'global';
   currency: CurrencyCode;
@@ -634,8 +667,8 @@ function computeCheckoutPlan(params: {
   clientIp: string;
 }) {
   const db = getDb();
-  const site = serializeSite(db.prepare('SELECT * FROM sites WHERE code = ?').get(params.siteCode));
-  const currencies = getCurrencies();
+  const site = serializeSite(await db.prepare('SELECT * FROM sites WHERE code = ?').get(params.siteCode));
+  const currencies = await getCurrencies();
   const currency: CurrencyCode = site.supportedCurrencies.includes(params.currency)
     ? params.currency
     : (site.defaultCurrency as CurrencyCode);
@@ -659,11 +692,11 @@ function computeCheckoutPlan(params: {
   let hasCdk = false;
 
   for (const inp of params.itemsInput) {
-    const skuRow = db.prepare('SELECT * FROM product_skus WHERE id = ?').get(inp.skuId) as any;
+    const skuRow = (await db.prepare('SELECT * FROM product_skus WHERE id = ?').get(inp.skuId)) as any;
     if (!skuRow) return { error: 'SKU_NOT_FOUND', message: '商品规格不存在' };
-    const prodRow = db.prepare('SELECT * FROM products WHERE id = ?').get(skuRow.product_id) as any;
+    const prodRow = (await db.prepare('SELECT * FROM products WHERE id = ?').get(skuRow.product_id)) as any;
     if (!prodRow || prodRow.status !== 'ACTIVE') return { error: 'PRODUCT_OFFLINE', message: '部分商品已下架' };
-    const product = hydrateProduct(prodRow);
+    const product = await hydrateProduct(prodRow);
     const sku = product.skus.find((s) => s.id === skuRow.id);
     const qty = Math.max(1, Number(inp.quantity || 1));
     if (!sku || sku.stock < qty) {
@@ -685,18 +718,17 @@ function computeCheckoutPlan(params: {
     resolvedItems.push({ product, sku, quantity: qty, unitPriceMinor, totalMinor: lineTotal });
   }
 
-  // Coupon discount calculation
   let discountMinor = 0;
   let appliedCoupon: any = null;
   if (params.userCouponId) {
-    const ucRow = db
+    const ucRow = (await db
       .prepare(
         `SELECT uc.*, c.code, c.title_json, c.site_code, c.discount_type, c.discount_value, c.min_spend_minor, c.currency as cpn_currency, c.applicable_types_json, c.ends_at
          FROM user_coupons uc
          JOIN coupons c ON uc.coupon_id = c.id
          WHERE uc.id = ? AND uc.user_id = ? AND uc.status = 'UNUSED'`
       )
-      .get(params.userCouponId, params.user.id) as any;
+      .get(params.userCouponId, params.user.id)) as any;
 
     if (ucRow && ucRow.site_code === params.siteCode && new Date(ucRow.ends_at).getTime() > Date.now()) {
       const appTypes: string[] = JSON.parse(ucRow.applicable_types_json);
@@ -718,14 +750,13 @@ function computeCheckoutPlan(params: {
     }
   }
 
-  // Shipping fee calculation for physical items
   let shippingMinor = 0;
   let freeShippingApplied = false;
   let shippingTemplate: any = null;
   if (hasPhysical) {
-    const tplRow = db
+    const tplRow = (await db
       .prepare('SELECT * FROM shipping_templates WHERE site_code = ? AND active = 1 LIMIT 1')
-      .get(params.siteCode) as any;
+      .get(params.siteCode)) as any;
     if (tplRow) {
       shippingTemplate = {
         id: tplRow.id,
@@ -744,36 +775,34 @@ function computeCheckoutPlan(params: {
     }
   }
 
-  // Address & Country resolution
   let address: any = null;
   if (params.addressId) {
-    address = db.prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ?').get(params.addressId, params.user.id);
+    address = await db.prepare('SELECT * FROM addresses WHERE id = ? AND user_id = ?').get(params.addressId, params.user.id);
   } else if (hasPhysical) {
-    address = db
+    address = await db
       .prepare('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC LIMIT 1')
       .get(params.user.id);
   }
 
-  // Overseas VAT/GST Tax Calculation
   const taxCountry = (params.countryCode || address?.country_code || (params.siteCode === 'cn' ? 'CN' : 'US')).toUpperCase();
-  const taxRow = db.prepare('SELECT * FROM tax_rates WHERE country_code = ? AND active = 1').get(taxCountry) as any;
+  const taxRow = (await db.prepare('SELECT * FROM tax_rates WHERE country_code = ? AND active = 1').get(taxCountry)) as any;
   const taxRateBps = params.siteCode === 'global' && taxRow ? Number(taxRow.rate_bps) : 0;
   const taxableBase = Math.max(0, subtotalMinor - discountMinor);
   const taxMinor = taxRateBps > 0 ? Math.round((taxableBase * taxRateBps) / 10000) : 0;
 
   const totalMinor = Math.max(0, subtotalMinor - discountMinor + shippingMinor + taxMinor);
 
-  // Resolve bound game character
   let binding: any = null;
   if (params.bindingId) {
-    binding = db.prepare('SELECT * FROM user_game_bindings WHERE id = ? AND user_id = ?').get(params.bindingId, params.user.id);
+    binding = await db
+      .prepare('SELECT * FROM user_game_bindings WHERE id = ? AND user_id = ?')
+      .get(params.bindingId, params.user.id);
   } else if (hasVirtual) {
-    binding = db
+    binding = await db
       .prepare('SELECT * FROM user_game_bindings WHERE user_id = ? ORDER BY is_default DESC LIMIT 1')
       .get(params.user.id);
   }
 
-  // Check CN Anti-Addiction & Minor Spend Cap Warning/Status
   let antiAddictionCheck: { ok: boolean; code?: string; message?: string } = { ok: true };
   if (site.antiAddictionEnabled && (hasVirtual || hasCdk)) {
     const totalCnyMinor = convertMinorAmount(totalMinor, currency, 'CNY', currencies);
@@ -846,9 +875,9 @@ function computeCheckoutPlan(params: {
   };
 }
 
-router.post('/orders/preview', requireAuth, (req, res) => {
+router.post('/orders/preview', requireAuth, async (req, res) => {
   const { items, userCouponId, addressId, bindingId, currency, countryCode } = req.body || {};
-  const plan = computeCheckoutPlan({
+  const plan = await computeCheckoutPlan({
     user: req.user!,
     siteCode: req.siteCode,
     currency: currency || (req.siteCode === 'cn' ? 'CNY' : 'USD'),
@@ -866,303 +895,303 @@ router.post('/orders/preview', requireAuth, (req, res) => {
   res.json(plan);
 });
 
-router.post('/orders', requireAuth, rateLimit({ windowMs: 60000, max: 20, keyPrefix: 'create_order' }), (req, res) => {
-  const {
-    items,
-    userCouponId,
-    addressId,
-    bindingId,
-    currency,
-    countryCode,
-    paymentChannel,
-    fromCart = false,
-    captchaPassToken,
-  } = req.body || {};
+router.post(
+  '/orders',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 20, keyPrefix: 'create_order' }),
+  async (req, res) => {
+    const {
+      items,
+      userCouponId,
+      addressId,
+      bindingId,
+      currency,
+      countryCode,
+      paymentChannel,
+      fromCart = false,
+      captchaPassToken,
+    } = req.body || {};
 
-  const db = getDb();
-  const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim() || null;
+    const db = getDb();
+    const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim() || null;
 
-  // 1. Idempotency check
-  if (idempotencyKey) {
-    const existing = db.prepare('SELECT * FROM orders WHERE idempotency_key = ?').get(idempotencyKey) as any;
-    if (existing) {
-      res.status(200).json({ idempotent: true, order: hydrateOrder(existing) });
+    if (idempotencyKey) {
+      const existing = (await db.prepare('SELECT * FROM orders WHERE idempotency_key = ?').get(idempotencyKey)) as any;
+      if (existing) {
+        res.status(200).json({ idempotent: true, order: await hydrateOrder(existing) });
+        return;
+      }
+    }
+
+    if (captchaPassToken && !consumeCaptchaPass(captchaPassToken)) {
+      res.status(400).json({ error: 'CAPTCHA_INVALID', message: '行为验证码已失效，请重新拖动验证' });
       return;
     }
-  }
 
-  // Optional captcha verification if passed
-  if (captchaPassToken && !consumeCaptchaPass(captchaPassToken)) {
-    res.status(400).json({ error: 'CAPTCHA_INVALID', message: '行为验证码已失效，请重新拖动验证' });
-    return;
-  }
-
-  // 2. Risk Blacklist Check (USER / IP / PHONE)
-  const riskHit = db
-    .prepare(
-      `SELECT * FROM risk_blacklist WHERE active = 1 AND (
-        (target_type = 'USER' AND target_value = ?) OR
-        (target_type = 'IP' AND target_value = ?) OR
-        (target_type = 'PHONE' AND target_value = ?)
-      ) LIMIT 1`
-    )
-    .get(req.user!.id, req.clientIp, req.user!.phone || '__none__') as any;
-  if (riskHit) {
-    res.status(403).json({
-      error: 'RISK_BLACKLIST_BLOCKED',
-      message: `订单触发风控拦截：${riskHit.reason}`,
-    });
-    return;
-  }
-
-  const plan = computeCheckoutPlan({
-    user: req.user!,
-    siteCode: req.siteCode,
-    currency: currency || (req.siteCode === 'cn' ? 'CNY' : 'USD'),
-    itemsInput: items || [],
-    userCouponId,
-    addressId,
-    bindingId,
-    countryCode,
-    clientIp: req.clientIp,
-  });
-
-  if ('error' in plan) {
-    res.status(400).json(plan);
-    return;
-  }
-
-  // 3. Enforce mandatory Character Binding for Virtual/Bundle items
-  if (plan.hasVirtual && !plan.binding) {
-    res.status(400).json({
-      error: 'CHARACTER_BINDING_REQUIRED',
-      message: '购买虚拟道具/礼包必须先绑定并确认接收游戏角色 UID',
-    });
-    return;
-  }
-
-  // Check character UID blacklist
-  if (plan.binding) {
-    const charBlocked = db
-      .prepare(`SELECT reason FROM risk_blacklist WHERE active = 1 AND target_type = 'CHARACTER_UID' AND target_value = ?`)
-      .get(plan.binding.character_uid) as any;
-    if (charBlocked) {
-      res.status(403).json({ error: 'CHARACTER_BLOCKED', message: `该游戏角色被风控限制购买：${charBlocked.reason}` });
+    const riskHit = (await db
+      .prepare(
+        `SELECT * FROM risk_blacklist WHERE active = 1 AND (
+          (target_type = 'USER' AND target_value = ?) OR
+          (target_type = 'IP' AND target_value = ?) OR
+          (target_type = 'PHONE' AND target_value = ?)
+        ) LIMIT 1`
+      )
+      .get(req.user!.id, req.clientIp, req.user!.phone || '__none__')) as any;
+    if (riskHit) {
+      res.status(403).json({
+        error: 'RISK_BLACKLIST_BLOCKED',
+        message: `订单触发风控拦截：${riskHit.reason}`,
+      });
       return;
     }
-  }
 
-  // 4. Enforce mandatory Shipping Address for Physical items
-  if (plan.hasPhysical && !plan.address) {
-    res.status(400).json({
-      error: 'ADDRESS_REQUIRED',
-      message: '购买实体周边请先选择或新增收货地址',
+    const plan = await computeCheckoutPlan({
+      user: req.user!,
+      siteCode: req.siteCode,
+      currency: currency || (req.siteCode === 'cn' ? 'CNY' : 'USD'),
+      itemsInput: items || [],
+      userCouponId,
+      addressId,
+      bindingId,
+      countryCode,
+      clientIp: req.clientIp,
     });
-    return;
-  }
 
-  // 5. Enforce CN Real-Name & Anti-Addiction Minor Spend Limits
-  if (!plan.antiAddictionCheck.ok) {
-    res.status(403).json({
-      error: plan.antiAddictionCheck.code,
-      message: plan.antiAddictionCheck.message,
-    });
-    return;
-  }
+    if ('error' in plan) {
+      res.status(400).json(plan);
+      return;
+    }
 
-  // 6. 4-Dimensional Purchase Limit Engine (Account / Character / Phone / IP) (PRD 4.1.3)
-  const activeStatuses = `('PENDING_PAYMENT','PAID','FULFILLING','SHIPPED','COMPLETED','FULFILLMENT_FAILED')`;
-  for (const it of plan.resolvedItems) {
-    const p = it.product;
-    if (p.limitPerAccount > 0) {
-      const r = db
+    if (plan.hasVirtual && !plan.binding) {
+      res.status(400).json({
+        error: 'CHARACTER_BINDING_REQUIRED',
+        message: '购买虚拟道具/礼包必须先绑定并确认接收游戏角色 UID',
+      });
+      return;
+    }
+
+    if (plan.binding) {
+      const charBlocked = (await db
         .prepare(
-          `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
-           WHERE oi.product_id = ? AND o.user_id = ? AND o.status IN ${activeStatuses}`
+          `SELECT reason FROM risk_blacklist WHERE active = 1 AND target_type = 'CHARACTER_UID' AND target_value = ?`
         )
-        .get(p.id, req.user!.id) as { q: number };
-      if (r.q + it.quantity > p.limitPerAccount) {
-        res.status(400).json({
-          error: 'LIMIT_PER_ACCOUNT',
-          message: `商品【${p.title['zh-CN']}】每账号限购 ${p.limitPerAccount} 件（您已购 ${r.q} 件）`,
-        });
+        .get(plan.binding.character_uid)) as any;
+      if (charBlocked) {
+        res.status(403).json({ error: 'CHARACTER_BLOCKED', message: `该游戏角色被风控限制购买：${charBlocked.reason}` });
         return;
       }
     }
-    if (p.limitPerCharacter > 0 && plan.binding) {
-      const r = db
-        .prepare(
-          `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
-           WHERE oi.product_id = ? AND o.game_binding_snapshot_json LIKE ? AND o.status IN ${activeStatuses}`
-        )
-        .get(p.id, `%"characterUid":"${plan.binding.character_uid}"%`) as { q: number };
-      if (r.q + it.quantity > p.limitPerCharacter) {
-        res.status(400).json({
-          error: 'LIMIT_PER_CHARACTER',
-          message: `商品【${p.title['zh-CN']}】每游戏角色限购 ${p.limitPerCharacter} 件（角色 ${plan.binding.character_name} 已购 ${r.q} 件）`,
-        });
-        return;
-      }
-    }
-    if (p.limitPerPhone > 0 && req.user!.phone) {
-      const r = db
-        .prepare(
-          `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
-           WHERE oi.product_id = ? AND o.phone_snapshot = ? AND o.status IN ${activeStatuses}`
-        )
-        .get(p.id, req.user!.phone) as { q: number };
-      if (r.q + it.quantity > p.limitPerPhone) {
-        res.status(400).json({
-          error: 'LIMIT_PER_PHONE',
-          message: `商品【${p.title['zh-CN']}】同手机号限购 ${p.limitPerPhone} 件`,
-        });
-        return;
-      }
-    }
-    if (p.limitPerIp > 0) {
-      const r = db
-        .prepare(
-          `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
-           WHERE oi.product_id = ? AND o.ip_address = ? AND o.status IN ${activeStatuses}
-           AND o.created_at >= datetime('now', '-1 day')`
-        )
-        .get(p.id, req.clientIp) as { q: number };
-      if (r.q + it.quantity > p.limitPerIp) {
-        res.status(400).json({
-          error: 'LIMIT_PER_IP',
-          message: `风控拦截：当前 IP 24小时内购买【${p.title['zh-CN']}】已达上限 ${p.limitPerIp} 件`,
-        });
-        return;
-      }
-    }
-  }
 
-  // 7. Atomically reserve stock and persist Order
-  const orderId = `ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-  const orderNo = generateOrderNo(req.siteCode);
-  const expiresAt = new Date(Date.now() + config.orderTimeoutMinutes * 60 * 1000).toISOString();
-
-  const bindingSnapshot = plan.binding
-    ? {
-        gameId: plan.binding.game_id,
-        serverId: plan.binding.server_id,
-        serverName: plan.binding.server_name,
-        characterUid: plan.binding.character_uid,
-        characterName: plan.binding.character_name,
-      }
-    : null;
-
-  const addressSnapshot = plan.address
-    ? {
-        recipientName: plan.address.recipient_name,
-        phone: plan.address.phone,
-        countryCode: plan.address.country_code,
-        countryName: plan.address.country_name,
-        stateProvince: plan.address.state_province,
-        city: plan.address.city,
-        district: plan.address.district,
-        addressLine1: plan.address.address_line1,
-        addressLine2: plan.address.address_line2,
-        postalCode: plan.address.postal_code,
-      }
-    : null;
-
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    // Decrement stock & increment reserved_stock
-    for (const it of plan.resolvedItems) {
-      const upd = db
-        .prepare(`UPDATE product_skus SET stock = stock - ?, reserved_stock = reserved_stock + ? WHERE id = ? AND stock >= ?`)
-        .run(it.quantity, it.quantity, it.sku.id, it.quantity);
-      if (upd.changes === 0) {
-        throw new Error(`库存并发扣减失败：${it.product.title['zh-CN']}`);
-      }
+    if (plan.hasPhysical && !plan.address) {
+      res.status(400).json({
+        error: 'ADDRESS_REQUIRED',
+        message: '购买实体周边请先选择或新增收货地址',
+      });
+      return;
     }
 
-    db.prepare(`
-      INSERT INTO orders (
-        id, order_no, idempotency_key, user_id, site_code, currency, status, payment_status, fulfillment_status,
-        has_virtual, has_physical, has_cdk, subtotal_minor, discount_minor, shipping_minor, tax_minor, tax_rate_bps,
-        total_minor, coupon_id, user_coupon_id, game_binding_snapshot_json, address_snapshot_json,
-        ip_address, phone_snapshot, payment_channel, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', 'UNPAID', 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      orderId,
-      orderNo,
-      idempotencyKey,
-      req.user!.id,
-      req.siteCode,
-      plan.currency,
-      plan.hasVirtual ? 1 : 0,
-      plan.hasPhysical ? 1 : 0,
-      plan.hasCdk ? 1 : 0,
-      plan.subtotalMinor,
-      plan.discountMinor,
-      plan.shippingMinor,
-      plan.taxMinor,
-      plan.taxRateBps,
-      plan.totalMinor,
-      plan.appliedCoupon ? plan.appliedCoupon.coupon_id : null,
-      plan.appliedCoupon ? plan.appliedCoupon.id : null,
-      bindingSnapshot ? JSON.stringify(bindingSnapshot) : null,
-      addressSnapshot ? JSON.stringify(addressSnapshot) : null,
-      req.clientIp,
-      req.user!.phone || '',
-      String(paymentChannel || plan.site.paymentChannels[0] || 'wechat'),
-      expiresAt
-    );
+    if (!plan.antiAddictionCheck.ok) {
+      res.status(403).json({
+        error: plan.antiAddictionCheck.code,
+        message: plan.antiAddictionCheck.message,
+      });
+      return;
+    }
 
-    const insItem = db.prepare(`
-      INSERT INTO order_items (
-        id, order_id, product_id, sku_id, product_type, title_snapshot, sku_name_snapshot, image_snapshot,
-        unit_price_minor, quantity, total_minor, game_item_payload_json, issued_cdks_json, delivery_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'PENDING')
-    `);
+    const activeStatuses = `('PENDING_PAYMENT','PAID','FULFILLING','SHIPPED','COMPLETED','FULFILLMENT_FAILED')`;
+    const oneDayAgoIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
 
     for (const it of plan.resolvedItems) {
-      insItem.run(
-        `oi_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-        orderId,
-        it.product.id,
-        it.sku.id,
-        it.product.productType,
-        it.product.title['zh-CN'] || it.product.title['en-US'],
-        it.sku.name['zh-CN'] || it.sku.name['en-US'],
-        it.product.images[0] || '',
-        it.unitPriceMinor,
-        it.quantity,
-        it.totalMinor,
-        JSON.stringify(it.sku.gameItemPayload)
-      );
+      const p = it.product;
+      if (p.limitPerAccount > 0) {
+        const r = (await db
+          .prepare(
+            `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
+             WHERE oi.product_id = ? AND o.user_id = ? AND o.status IN ${activeStatuses}`
+          )
+          .get(p.id, req.user!.id)) as { q: number };
+        if (Number(r.q) + it.quantity > p.limitPerAccount) {
+          res.status(400).json({
+            error: 'LIMIT_PER_ACCOUNT',
+            message: `商品【${p.title['zh-CN']}】每账号限购 ${p.limitPerAccount} 件（您已购 ${r.q} 件）`,
+          });
+          return;
+        }
+      }
+      if (p.limitPerCharacter > 0 && plan.binding) {
+        const r = (await db
+          .prepare(
+            `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
+             WHERE oi.product_id = ? AND o.game_binding_snapshot_json LIKE ? AND o.status IN ${activeStatuses}`
+          )
+          .get(p.id, `%"characterUid":"${plan.binding.character_uid}"%`)) as { q: number };
+        if (Number(r.q) + it.quantity > p.limitPerCharacter) {
+          res.status(400).json({
+            error: 'LIMIT_PER_CHARACTER',
+            message: `商品【${p.title['zh-CN']}】每游戏角色限购 ${p.limitPerCharacter} 件（角色 ${plan.binding.character_name} 已购 ${r.q} 件）`,
+          });
+          return;
+        }
+      }
+      if (p.limitPerPhone > 0 && req.user!.phone) {
+        const r = (await db
+          .prepare(
+            `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
+             WHERE oi.product_id = ? AND o.phone_snapshot = ? AND o.status IN ${activeStatuses}`
+          )
+          .get(p.id, req.user!.phone)) as { q: number };
+        if (Number(r.q) + it.quantity > p.limitPerPhone) {
+          res.status(400).json({
+            error: 'LIMIT_PER_PHONE',
+            message: `商品【${p.title['zh-CN']}】同手机号限购 ${p.limitPerPhone} 件`,
+          });
+          return;
+        }
+      }
+      if (p.limitPerIp > 0) {
+        const r = (await db
+          .prepare(
+            `SELECT COALESCE(SUM(oi.quantity),0) as q FROM order_items oi JOIN orders o ON oi.order_id = o.id
+             WHERE oi.product_id = ? AND o.ip_address = ? AND o.status IN ${activeStatuses}
+             AND o.created_at >= ?`
+          )
+          .get(p.id, req.clientIp, oneDayAgoIso)) as { q: number };
+        if (Number(r.q) + it.quantity > p.limitPerIp) {
+          res.status(400).json({
+            error: 'LIMIT_PER_IP',
+            message: `风控拦截：当前 IP 24小时内购买【${p.title['zh-CN']}】已达上限 ${p.limitPerIp} 件`,
+          });
+          return;
+        }
+      }
     }
 
-    if (plan.appliedCoupon) {
-      db.prepare(`UPDATE user_coupons SET status = 'USED', order_id = ?, used_at = CURRENT_TIMESTAMP WHERE id = ?`).run(
-        orderId,
-        plan.appliedCoupon.id
-      );
+    const orderId = `ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const orderNo = generateOrderNo(req.siteCode);
+    const expiresAt = new Date(Date.now() + config.orderTimeoutMinutes * 60 * 1000).toISOString();
+
+    const bindingSnapshot = plan.binding
+      ? {
+          gameId: plan.binding.game_id,
+          serverId: plan.binding.server_id,
+          serverName: plan.binding.server_name,
+          characterUid: plan.binding.character_uid,
+          characterName: plan.binding.character_name,
+        }
+      : null;
+
+    const addressSnapshot = plan.address
+      ? {
+          recipientName: plan.address.recipient_name,
+          phone: plan.address.phone,
+          countryCode: plan.address.country_code,
+          countryName: plan.address.country_name,
+          stateProvince: plan.address.state_province,
+          city: plan.address.city,
+          district: plan.address.district,
+          addressLine1: plan.address.address_line1,
+          addressLine2: plan.address.address_line2,
+          postalCode: plan.address.postal_code,
+        }
+      : null;
+
+    try {
+      await db.transaction(async (tx) => {
+        for (const it of plan.resolvedItems) {
+          const upd = await tx
+            .prepare(
+              `UPDATE product_skus SET stock = stock - ?, reserved_stock = reserved_stock + ? WHERE id = ? AND stock >= ?`
+            )
+            .run(it.quantity, it.quantity, it.sku.id, it.quantity);
+          if (upd.changes === 0) {
+            throw new Error(`库存并发扣减失败：${it.product.title['zh-CN']}`);
+          }
+        }
+
+        await tx
+          .prepare(`
+            INSERT INTO orders (
+              id, order_no, idempotency_key, user_id, site_code, currency, status, payment_status, fulfillment_status,
+              has_virtual, has_physical, has_cdk, subtotal_minor, discount_minor, shipping_minor, tax_minor, tax_rate_bps,
+              total_minor, coupon_id, user_coupon_id, game_binding_snapshot_json, address_snapshot_json,
+              ip_address, phone_snapshot, payment_channel, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', 'UNPAID', 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            orderId,
+            orderNo,
+            idempotencyKey,
+            req.user!.id,
+            req.siteCode,
+            plan.currency,
+            plan.hasVirtual ? 1 : 0,
+            plan.hasPhysical ? 1 : 0,
+            plan.hasCdk ? 1 : 0,
+            plan.subtotalMinor,
+            plan.discountMinor,
+            plan.shippingMinor,
+            plan.taxMinor,
+            plan.taxRateBps,
+            plan.totalMinor,
+            plan.appliedCoupon ? plan.appliedCoupon.coupon_id : null,
+            plan.appliedCoupon ? plan.appliedCoupon.id : null,
+            bindingSnapshot ? JSON.stringify(bindingSnapshot) : null,
+            addressSnapshot ? JSON.stringify(addressSnapshot) : null,
+            req.clientIp,
+            req.user!.phone || '',
+            String(paymentChannel || plan.site.paymentChannels[0] || 'wechat'),
+            expiresAt
+          );
+
+        const insItem = tx.prepare(`
+          INSERT INTO order_items (
+            id, order_id, product_id, sku_id, product_type, title_snapshot, sku_name_snapshot, image_snapshot,
+            unit_price_minor, quantity, total_minor, game_item_payload_json, issued_cdks_json, delivery_status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'PENDING')
+        `);
+
+        for (const it of plan.resolvedItems) {
+          await insItem.run(
+            `oi_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+            orderId,
+            it.product.id,
+            it.sku.id,
+            it.product.productType,
+            it.product.title['zh-CN'] || it.product.title['en-US'],
+            it.sku.name['zh-CN'] || it.sku.name['en-US'],
+            it.product.images[0] || '',
+            it.unitPriceMinor,
+            it.quantity,
+            it.totalMinor,
+            JSON.stringify(it.sku.gameItemPayload)
+          );
+        }
+
+        if (plan.appliedCoupon) {
+          await tx
+            .prepare(`UPDATE user_coupons SET status = 'USED', order_id = ?, used_at = CURRENT_TIMESTAMP WHERE id = ?`)
+            .run(orderId, plan.appliedCoupon.id);
+        }
+
+        if (fromCart) {
+          const skuIds = plan.resolvedItems.map((it) => it.sku.id);
+          const delCart = tx.prepare('DELETE FROM cart_items WHERE user_id = ? AND site_code = ? AND sku_id = ?');
+          for (const sid of skuIds) await delCart.run(req.user!.id, req.siteCode, sid);
+        }
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: 'ORDER_CREATE_FAILED', message: err?.message || '下单失败，请重试' });
+      return;
     }
 
-    if (fromCart) {
-      const skuIds = plan.resolvedItems.map((it) => it.sku.id);
-      const delCart = db.prepare('DELETE FROM cart_items WHERE user_id = ? AND site_code = ? AND sku_id = ?');
-      for (const sid of skuIds) delCart.run(req.user!.id, req.siteCode, sid);
-    }
-
-    db.exec('COMMIT');
-  } catch (err: any) {
-    db.exec('ROLLBACK');
-    res.status(400).json({ error: 'ORDER_CREATE_FAILED', message: err?.message || '下单失败，请重试' });
-    return;
+    const created = (await db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId)) as any;
+    res.status(201).json({ order: await hydrateOrder(created) });
   }
+);
 
-  const created = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as any;
-  res.status(201).json({ order: hydrateOrder(created) });
-});
-
-export function hydrateOrder(row: any) {
+export async function hydrateOrder(row: any) {
   const db = getDb();
-  const items = (db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(row.id) as any[]).map((it) => ({
+  const items = ((await db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(row.id)) as any[]).map((it) => ({
     id: it.id,
     productId: it.product_id,
     skuId: it.sku_id,
@@ -1177,10 +1206,10 @@ export function hydrateOrder(row: any) {
     issuedCdks: JSON.parse(it.issued_cdks_json || '[]'),
     deliveryStatus: it.delivery_status,
   }));
-  const payments = db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC').all(row.id);
-  const refunds = db.prepare('SELECT * FROM refunds WHERE order_id = ? ORDER BY created_at DESC').all(row.id);
-  const jobs = db.prepare('SELECT * FROM fulfillment_jobs WHERE order_id = ? ORDER BY created_at DESC').all(row.id);
-  const invoice = db.prepare('SELECT * FROM invoices WHERE order_id = ?').get(row.id) || null;
+  const payments = await db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC').all(row.id);
+  const refunds = await db.prepare('SELECT * FROM refunds WHERE order_id = ? ORDER BY created_at DESC').all(row.id);
+  const jobs = await db.prepare('SELECT * FROM fulfillment_jobs WHERE order_id = ? ORDER BY created_at DESC').all(row.id);
+  const invoice = (await db.prepare('SELECT * FROM invoices WHERE order_id = ?').get(row.id)) || null;
 
   return {
     id: row.id,
@@ -1219,29 +1248,36 @@ export function hydrateOrder(row: any) {
   };
 }
 
-// --- 7. User Order Actions (List, Detail, Cancel, Refund, Redeliver Request, Invoice) ---
-router.get('/orders', requireAuth, (req, res) => {
+// --- 7. User Order Actions ---
+router.get('/orders', requireAuth, async (req, res) => {
   const db = getDb();
   const { status } = req.query;
-  const rows = status && status !== 'ALL'
-    ? (db.prepare('SELECT * FROM orders WHERE user_id = ? AND status = ? ORDER BY created_at DESC').all(req.user!.id, String(status)) as any[])
-    : (db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC').all(req.user!.id) as any[]);
-  res.json({ orders: rows.map(hydrateOrder) });
+  const rows =
+    status && status !== 'ALL'
+      ? ((await db
+          .prepare('SELECT * FROM orders WHERE user_id = ? AND status = ? ORDER BY created_at DESC')
+          .all(req.user!.id, String(status))) as any[])
+      : ((await db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC').all(req.user!.id)) as any[]);
+  res.json({ orders: await Promise.all(rows.map(hydrateOrder)) });
 });
 
-router.get('/orders/:orderNo', requireAuth, (req, res) => {
+router.get('/orders/:orderNo', requireAuth, async (req, res) => {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?').get(String(req.params.orderNo), req.user!.id) as any;
+  const row = (await db
+    .prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?')
+    .get(String(req.params.orderNo), req.user!.id)) as any;
   if (!row) {
     res.status(404).json({ error: 'ORDER_NOT_FOUND' });
     return;
   }
-  res.json({ order: hydrateOrder(row) });
+  res.json({ order: await hydrateOrder(row) });
 });
 
-router.post('/orders/:orderNo/cancel', requireAuth, (req, res) => {
+router.post('/orders/:orderNo/cancel', requireAuth, async (req, res) => {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?').get(String(req.params.orderNo), req.user!.id) as any;
+  const row = (await db
+    .prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?')
+    .get(String(req.params.orderNo), req.user!.id)) as any;
   if (!row) {
     res.status(404).json({ error: 'ORDER_NOT_FOUND' });
     return;
@@ -1250,21 +1286,29 @@ router.post('/orders/:orderNo/cancel', requireAuth, (req, res) => {
     res.status(400).json({ error: 'CANNOT_CANCEL', message: '仅待支付订单可直接取消，已支付订单请申请售后退款' });
     return;
   }
-  db.prepare(`UPDATE orders SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(row.id);
-  const items = db.prepare('SELECT sku_id, quantity FROM order_items WHERE order_id = ?').all(row.id) as any[];
+  await db.prepare(`UPDATE orders SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(row.id);
+  const items = (await db.prepare('SELECT sku_id, quantity FROM order_items WHERE order_id = ?').all(row.id)) as any[];
   for (const it of items) {
-    db.prepare(`UPDATE product_skus SET stock = stock + ?, reserved_stock = MAX(0, reserved_stock - ?) WHERE id = ?`).run(it.quantity, it.quantity, it.sku_id);
+    await db
+      .prepare(
+        `UPDATE product_skus SET stock = stock + ?, reserved_stock = CASE WHEN reserved_stock > ? THEN reserved_stock - ? ELSE 0 END WHERE id = ?`
+      )
+      .run(it.quantity, it.quantity, it.quantity, it.sku_id);
   }
   if (row.user_coupon_id) {
-    db.prepare(`UPDATE user_coupons SET status = 'UNUSED', order_id = NULL, used_at = NULL WHERE id = ?`).run(row.user_coupon_id);
+    await db
+      .prepare(`UPDATE user_coupons SET status = 'UNUSED', order_id = NULL, used_at = NULL WHERE id = ?`)
+      .run(row.user_coupon_id);
   }
   res.json({ ok: true });
 });
 
-router.post('/orders/:orderNo/refund', requireAuth, (req, res) => {
+router.post('/orders/:orderNo/refund', requireAuth, async (req, res) => {
   const { reason } = req.body || {};
   const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?').get(String(req.params.orderNo), req.user!.id) as any;
+  const row = (await db
+    .prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?')
+    .get(String(req.params.orderNo), req.user!.id)) as any;
   if (!row) {
     res.status(404).json({ error: 'ORDER_NOT_FOUND' });
     return;
@@ -1274,7 +1318,6 @@ router.post('/orders/:orderNo/refund', requireAuth, (req, res) => {
     return;
   }
 
-  // Enforce product-type refund policy (PRD 4.1.6)
   if (row.has_cdk && row.fulfillment_status === 'DELIVERED') {
     res.status(400).json({
       error: 'CDK_NON_REFUNDABLE',
@@ -1290,39 +1333,47 @@ router.post('/orders/:orderNo/refund', requireAuth, (req, res) => {
     return;
   }
 
-  const existing = db.prepare(`SELECT id FROM refunds WHERE order_id = ? AND status IN ('PENDING_REVIEW','APPROVED','SUCCEEDED')`).get(row.id);
+  const existing = await db
+    .prepare(`SELECT id FROM refunds WHERE order_id = ? AND status IN ('PENDING_REVIEW','APPROVED','SUCCEEDED')`)
+    .get(row.id);
   if (existing) {
     res.status(409).json({ error: 'REFUND_EXISTS', message: '该订单已存在处理中的退款申请' });
     return;
   }
 
-  const payRow = db.prepare(`SELECT id FROM payments WHERE order_id = ? AND status = 'SUCCEEDED' LIMIT 1`).get(row.id) as any;
+  const payRow = (await db
+    .prepare(`SELECT id FROM payments WHERE order_id = ? AND status = 'SUCCEEDED' LIMIT 1`)
+    .get(row.id)) as any;
   const refundType = row.status === 'FULFILLMENT_FAILED' ? 'FULFILLMENT_FAIL' : 'RETURN_REFUND';
   const refNo = `REF${Date.now()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-  db.prepare(`
-    INSERT INTO refunds (id, refund_no, order_id, order_no, payment_id, user_id, amount_minor, currency, reason, refund_type, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_REVIEW')
-  `).run(
-    `ref_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-    refNo,
-    row.id,
-    row.order_no,
-    payRow?.id || null,
-    req.user!.id,
-    row.total_minor,
-    row.currency,
-    String(reason || '用户申请售后退款').trim(),
-    refundType
-  );
+  await db
+    .prepare(`
+      INSERT INTO refunds (id, refund_no, order_id, order_no, payment_id, user_id, amount_minor, currency, reason, refund_type, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_REVIEW')
+    `)
+    .run(
+      `ref_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      refNo,
+      row.id,
+      row.order_no,
+      payRow?.id || null,
+      req.user!.id,
+      row.total_minor,
+      row.currency,
+      String(reason || '用户申请售后退款').trim(),
+      refundType
+    );
 
-  db.prepare(`UPDATE orders SET status = 'REFUNDING', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(row.id);
+  await db.prepare(`UPDATE orders SET status = 'REFUNDING', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(row.id);
   res.status(201).json({ ok: true, refundNo: refNo });
 });
 
 router.post('/orders/:orderNo/redeliver-request', requireAuth, async (req, res) => {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?').get(String(req.params.orderNo), req.user!.id) as any;
+  const row = (await db
+    .prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?')
+    .get(String(req.params.orderNo), req.user!.id)) as any;
   if (!row) {
     res.status(404).json({ error: 'ORDER_NOT_FOUND' });
     return;
@@ -1335,100 +1386,116 @@ router.post('/orders/:orderNo/redeliver-request', requireAuth, async (req, res) 
   res.json(result);
 });
 
-router.post('/orders/:orderNo/invoice', requireAuth, (req, res) => {
+router.post('/orders/:orderNo/invoice', requireAuth, async (req, res) => {
   const { invoiceType = 'PERSONAL', title, taxId = '', email } = req.body || {};
   const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?').get(String(req.params.orderNo), req.user!.id) as any;
+  const row = (await db
+    .prepare('SELECT * FROM orders WHERE order_no = ? AND user_id = ?')
+    .get(String(req.params.orderNo), req.user!.id)) as any;
   if (!row || row.payment_status !== 'PAID') {
     res.status(400).json({ error: 'INVALID_ORDER', message: '仅已支付订单支持申请发票/收据' });
     return;
   }
-  const existing = db.prepare('SELECT id FROM invoices WHERE order_id = ?').get(row.id);
+  const existing = await db.prepare('SELECT id FROM invoices WHERE order_id = ?').get(row.id);
   if (existing) {
     res.status(409).json({ error: 'INVOICE_EXISTS', message: '该订单已提交过发票申请' });
     return;
   }
   const invNo = `INV${Date.now()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-  db.prepare(`
-    INSERT INTO invoices (id, invoice_no, order_id, order_no, user_id, site_code, invoice_type, title, tax_id, email, amount_minor, currency, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED')
-  `).run(
-    `inv_${Date.now()}`,
-    invNo,
-    row.id,
-    row.order_no,
-    req.user!.id,
-    row.site_code,
-    String(invoiceType),
-    String(title || req.user!.nickname),
-    String(taxId),
-    String(email || req.user!.email || 'receipt@bangdream-shop.local'),
-    row.total_minor,
-    row.currency
-  );
+  await db
+    .prepare(`
+      INSERT INTO invoices (id, invoice_no, order_id, order_no, user_id, site_code, invoice_type, title, tax_id, email, amount_minor, currency, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED')
+    `)
+    .run(
+      `inv_${Date.now()}`,
+      invNo,
+      row.id,
+      row.order_no,
+      req.user!.id,
+      row.site_code,
+      String(invoiceType),
+      String(title || req.user!.nickname),
+      String(taxId),
+      String(email || req.user!.email || 'receipt@bangdream-shop.local'),
+      row.total_minor,
+      row.currency
+    );
   res.status(201).json({ ok: true, invoiceNo: invNo });
 });
 
 // --- 8. Customer Support Tickets (PRD 4.1.6) ---
-router.get('/tickets', requireAuth, (req, res) => {
+router.get('/tickets', requireAuth, async (req, res) => {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM tickets WHERE user_id = ? ORDER BY updated_at DESC').all(req.user!.id) as any[];
-  const tickets = rows.map((t) => ({
-    ...t,
-    messages: db.prepare('SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY created_at ASC').all(t.id),
-  }));
+  const rows = (await db.prepare('SELECT * FROM tickets WHERE user_id = ? ORDER BY updated_at DESC').all(req.user!.id)) as any[];
+  const tickets = await Promise.all(
+    rows.map(async (t) => ({
+      ...t,
+      messages: await db.prepare('SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY created_at ASC').all(t.id),
+    }))
+  );
   res.json({ tickets });
 });
 
-router.post('/tickets', requireAuth, (req, res) => {
+router.post('/tickets', requireAuth, async (req, res) => {
   const { orderNo, category = 'ORDER', subject, content } = req.body || {};
   if (!subject || !content) {
     res.status(400).json({ error: 'INVALID_TICKET', message: '请填写工单标题与详细问题描述' });
     return;
   }
   const db = getDb();
-  const orderRow = orderNo ? (db.prepare('SELECT id, order_no FROM orders WHERE order_no = ?').get(String(orderNo)) as any) : null;
+  const orderRow = orderNo
+    ? ((await db.prepare('SELECT id, order_no FROM orders WHERE order_no = ?').get(String(orderNo))) as any)
+    : null;
   const id = `tkt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const ticketNo = `TK${Date.now().toString().slice(-8)}`;
-  db.prepare(`
-    INSERT INTO tickets (id, ticket_no, user_id, order_id, order_no, site_code, category, subject, status, priority)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
-  `).run(
-    id,
-    ticketNo,
-    req.user!.id,
-    orderRow?.id || null,
-    orderRow?.order_no || (orderNo ? String(orderNo) : null),
-    req.siteCode,
-    String(category),
-    String(subject).trim(),
-    category === 'DELIVERY' || category === 'REFUND' ? 'HIGH' : 'NORMAL'
-  );
-  db.prepare(`
-    INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_name, sender_role, content)
-    VALUES (?, ?, ?, ?, 'USER', ?)
-  `).run(`tmsg_${Date.now()}`, id, req.user!.id, req.user!.nickname, String(content).trim());
+  await db
+    .prepare(`
+      INSERT INTO tickets (id, ticket_no, user_id, order_id, order_no, site_code, category, subject, status, priority)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+    `)
+    .run(
+      id,
+      ticketNo,
+      req.user!.id,
+      orderRow?.id || null,
+      orderRow?.order_no || (orderNo ? String(orderNo) : null),
+      req.siteCode,
+      String(category),
+      String(subject).trim(),
+      category === 'DELIVERY' || category === 'REFUND' ? 'HIGH' : 'NORMAL'
+    );
+  await db
+    .prepare(`
+      INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_name, sender_role, content)
+      VALUES (?, ?, ?, ?, 'USER', ?)
+    `)
+    .run(`tmsg_${Date.now()}`, id, req.user!.id, req.user!.nickname, String(content).trim());
 
   res.status(201).json({ ok: true, id, ticketNo });
 });
 
-router.post('/tickets/:id/messages', requireAuth, (req, res) => {
+router.post('/tickets/:id/messages', requireAuth, async (req, res) => {
   const { content } = req.body || {};
   if (!content || !String(content).trim()) {
     res.status(400).json({ error: 'EMPTY_MESSAGE' });
     return;
   }
   const db = getDb();
-  const tkt = db.prepare('SELECT * FROM tickets WHERE id = ? AND user_id = ?').get(String(req.params.id), req.user!.id) as any;
+  const tkt = (await db
+    .prepare('SELECT * FROM tickets WHERE id = ? AND user_id = ?')
+    .get(String(req.params.id), req.user!.id)) as any;
   if (!tkt) {
     res.status(404).json({ error: 'TICKET_NOT_FOUND' });
     return;
   }
-  db.prepare(`
-    INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_name, sender_role, content)
-    VALUES (?, ?, ?, ?, 'USER', ?)
-  `).run(`tmsg_${Date.now()}`, tkt.id, req.user!.id, req.user!.nickname, String(content).trim());
-  db.prepare(`UPDATE tickets SET status = 'OPEN', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(tkt.id);
+  await db
+    .prepare(`
+      INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_name, sender_role, content)
+      VALUES (?, ?, ?, ?, 'USER', ?)
+    `)
+    .run(`tmsg_${Date.now()}`, tkt.id, req.user!.id, req.user!.nickname, String(content).trim());
+  await db.prepare(`UPDATE tickets SET status = 'OPEN', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(tkt.id);
   res.status(201).json({ ok: true });
 });
 

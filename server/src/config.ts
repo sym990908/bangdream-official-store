@@ -8,6 +8,7 @@ export const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   appBaseUrl: process.env.APP_BASE_URL || 'http://127.0.0.1:4000',
   clientBaseUrl: process.env.CLIENT_BASE_URL || 'http://127.0.0.1:5173',
+  databaseUrl: (process.env.DATABASE_URL || '').trim(),
   dbPath: path.resolve(process.cwd(), process.env.DB_PATH || './data/bangdream_store.db'),
   jwtSecret: process.env.JWT_SECRET || 'bangdream-dev-jwt-secret-change-in-production-32bytes',
   paymentWebhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || 'bangdream-payment-hmac-secret-2026',

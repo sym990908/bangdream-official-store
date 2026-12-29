@@ -1,8 +1,27 @@
-import type { Request, Response, NextFunction } from 'express';
+import { Router, type Request, type Response, type NextFunction } from 'express';
 import { getDb } from './db';
 import { config } from './config';
 import { getClientIp, verifyJwt } from './security';
 import type { SiteCode } from '../../shared/types';
+
+export function createAsyncRouter() {
+  const router = Router();
+  const methods = ['get', 'post', 'put', 'patch', 'delete'] as const;
+  for (const m of methods) {
+    const orig = (router as any)[m].bind(router);
+    (router as any)[m] = (path: any, ...handlers: any[]) => {
+      const wrapped = handlers.map((h) =>
+        typeof h === 'function' && h.length < 4
+          ? (req: Request, res: Response, next: NextFunction) => {
+              Promise.resolve(h(req, res, next)).catch(next);
+            }
+          : h
+      );
+      return orig(path, ...wrapped);
+    };
+  }
+  return router;
+}
 
 export interface AuthUser {
   id: string;
@@ -49,18 +68,18 @@ export function siteResolver(req: Request, _res: Response, next: NextFunction) {
   next();
 }
 
-function loadUserFromToken(token: string): AuthUser | null {
+async function loadUserFromToken(token: string): Promise<AuthUser | null> {
   const payload = verifyJwt(token);
   if (!payload) return null;
   const db = getDb();
-  const row = db
+  const row = (await db
     .prepare(
       `SELECT u.*, r.permissions_json
        FROM users u
        LEFT JOIN rbac_roles r ON u.rbac_role_id = r.id
        WHERE u.id = ?`
     )
-    .get(payload.sub) as Record<string, any> | undefined;
+    .get(payload.sub)) as Record<string, any> | undefined;
 
   if (!row) return null;
   let permissions: string[] = [];
@@ -107,13 +126,18 @@ export function authOptional(req: Request, _res: Response, next: NextFunction) {
   } else if (req.cookies?.aglaia_token) {
     token = req.cookies.aglaia_token;
   }
-  if (token) {
-    const user = loadUserFromToken(token);
-    if (user && user.status === 'ACTIVE') {
-      req.user = user;
-    }
+  if (!token) {
+    next();
+    return;
   }
-  next();
+  loadUserFromToken(token)
+    .then((user) => {
+      if (user && user.status === 'ACTIVE') {
+        req.user = user;
+      }
+      next();
+    })
+    .catch(next);
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {

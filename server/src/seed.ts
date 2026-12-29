@@ -3,12 +3,14 @@ import { config } from './config';
 import { encryptSecret, generateCode, hashPassword, maskCdk } from './security';
 import type { PageDecorationConfig } from '../../shared/types';
 
-export function seedDatabaseIfEmpty() {
-  const db = getDb();
-  const siteCount = db.prepare('SELECT COUNT(*) as c FROM sites').get() as { c: number };
-  if (siteCount.c > 0) return;
+export async function seedDatabaseIfEmpty() {
+  const rootDb = getDb();
+  const siteCount = (await rootDb.prepare('SELECT COUNT(*) as c FROM sites').get()) as { c: number };
+  if (Number(siteCount.c) > 0) return;
 
   console.log('[Seed] Initializing BanG Dream! Girls Band Party! Official Store database...');
+
+  await rootDb.transaction(async (db) => {
 
   // 1. Sites (Plan A: Single Core, CN + Global Sites)
   const insertSite = db.prepare(`
@@ -20,7 +22,7 @@ export function seedDatabaseIfEmpty() {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  insertSite.run(
+  await insertSite.run(
     'cn',
     JSON.stringify({ 'zh-CN': '《BanG Dream! 少女乐团派对!》中国大陆官方商城', 'en-US': 'BanG Dream! Official Store (CN)' }),
     'zh-CN',
@@ -40,7 +42,7 @@ export function seedDatabaseIfEmpty() {
     config.cnSiteHost
   );
 
-  insertSite.run(
+  await insertSite.run(
     'global',
     JSON.stringify({ 'zh-CN': 'BanG Dream! 全球官方商城（海外）', 'zh-TW': 'BanG Dream! 全球官方商城', 'en-US': 'BanG Dream! Girls Band Party! Global Official Store', 'ja-JP': 'バンドリ！ ガールズバンドパーティ！公式ストア' }),
     'en-US',
@@ -62,33 +64,33 @@ export function seedDatabaseIfEmpty() {
 
   // 2. Currencies
   const insertCurrency = db.prepare(`INSERT INTO currencies (code, symbol, name, rate_to_usd, decimals) VALUES (?, ?, ?, ?, ?)`);
-  insertCurrency.run('CNY', '¥', '人民币 (CNY)', 7.2, 2);
-  insertCurrency.run('USD', '$', 'US Dollar (USD)', 1.0, 2);
-  insertCurrency.run('EUR', '€', 'Euro (EUR)', 0.92, 2);
-  insertCurrency.run('JPY', '¥', '日本円 (JPY)', 152.0, 0);
-  insertCurrency.run('GBP', '£', 'British Pound (GBP)', 0.79, 2);
+  await insertCurrency.run('CNY', '¥', '人民币 (CNY)', 7.2, 2);
+  await insertCurrency.run('USD', '$', 'US Dollar (USD)', 1.0, 2);
+  await insertCurrency.run('EUR', '€', 'Euro (EUR)', 0.92, 2);
+  await insertCurrency.run('JPY', '¥', '日本円 (JPY)', 152.0, 0);
+  await insertCurrency.run('GBP', '£', 'British Pound (GBP)', 0.79, 2);
 
   // 3. Tax Rates (Overseas VAT / GST / Sales Tax + CN Tax-inclusive)
   const insertTax = db.prepare(`
     INSERT INTO tax_rates (id, country_code, country_name, tax_type, rate_bps, applies_to_virtual, applies_to_physical, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1)
   `);
-  insertTax.run('tax_cn', 'CN', '中国大陆 (含税)', 'VAT_INCLUSIVE', 0, 0, 0);
-  insertTax.run('tax_us', 'US', 'United States (Est. Sales Tax)', 'SALES_TAX', 825, 1, 1);
-  insertTax.run('tax_gb', 'GB', 'United Kingdom (VAT)', 'VAT', 2000, 1, 1);
-  insertTax.run('tax_de', 'DE', 'Germany (MwSt / VAT)', 'VAT', 1900, 1, 1);
-  insertTax.run('tax_fr', 'FR', 'France (TVA / VAT)', 'VAT', 2000, 1, 1);
-  insertTax.run('tax_jp', 'JP', 'Japan (消費税 10%)', 'GST', 1000, 1, 1);
-  insertTax.run('tax_sg', 'SG', 'Singapore (GST)', 'GST', 900, 1, 1);
-  insertTax.run('tax_au', 'AU', 'Australia (GST)', 'GST', 1000, 1, 1);
-  insertTax.run('tax_ca', 'CA', 'Canada (GST/HST)', 'GST', 500, 1, 1);
+  await insertTax.run('tax_cn', 'CN', '中国大陆 (含税)', 'VAT_INCLUSIVE', 0, 0, 0);
+  await insertTax.run('tax_us', 'US', 'United States (Est. Sales Tax)', 'SALES_TAX', 825, 1, 1);
+  await insertTax.run('tax_gb', 'GB', 'United Kingdom (VAT)', 'VAT', 2000, 1, 1);
+  await insertTax.run('tax_de', 'DE', 'Germany (MwSt / VAT)', 'VAT', 1900, 1, 1);
+  await insertTax.run('tax_fr', 'FR', 'France (TVA / VAT)', 'VAT', 2000, 1, 1);
+  await insertTax.run('tax_jp', 'JP', 'Japan (消費税 10%)', 'GST', 1000, 1, 1);
+  await insertTax.run('tax_sg', 'SG', 'Singapore (GST)', 'GST', 900, 1, 1);
+  await insertTax.run('tax_au', 'AU', 'Australia (GST)', 'GST', 1000, 1, 1);
+  await insertTax.run('tax_ca', 'CA', 'Canada (GST/HST)', 'GST', 500, 1, 1);
 
   // 4. RBAC Roles (PRD Section 2 & 4.2)
   const insertRole = db.prepare(`INSERT INTO rbac_roles (id, code, name, description, permissions_json) VALUES (?, ?, ?, ?, ?)`);
-  insertRole.run('role_admin', 'ADMIN', '超级管理员', '拥有全平台所有模块权限、RBAC权限管理、审计日志与系统配置', JSON.stringify(['*']));
-  insertRole.run('role_operator', 'OPERATOR', '商城运营人员', '商品上架/调价、乐队活动、营销优惠券、CDK批次、物流模板、页面装修、多语言配置、数据看板', JSON.stringify(['dashboard:read', 'products:manage', 'games:manage', 'marketing:manage', 'logistics:manage', 'decoration:manage', 'i18n:manage', 'orders:read']));
-  insertRole.run('role_support', 'SUPPORT', '售后客服人员', '订单查询、谷子改址、星石异常人工补发、退款审核、工单流转、用户查询', JSON.stringify(['dashboard:read', 'orders:read', 'orders:ship', 'orders:redeliver', 'orders:refund', 'orders:address', 'tickets:manage', 'users:read']));
-  insertRole.run('role_finance', 'FINANCE', '财务对账专员', '支付/退款流水、渠道对账单CSV导出、退款审核、发票与收据开具、数据看板', JSON.stringify(['dashboard:read', 'finance:read', 'finance:export', 'finance:invoice', 'orders:read', 'orders:refund']));
+  await insertRole.run('role_admin', 'ADMIN', '超级管理员', '拥有全平台所有模块权限、RBAC权限管理、审计日志与系统配置', JSON.stringify(['*']));
+  await insertRole.run('role_operator', 'OPERATOR', '商城运营人员', '商品上架/调价、乐队活动、营销优惠券、CDK批次、物流模板、页面装修、多语言配置、数据看板', JSON.stringify(['dashboard:read', 'products:manage', 'games:manage', 'marketing:manage', 'logistics:manage', 'decoration:manage', 'i18n:manage', 'orders:read']));
+  await insertRole.run('role_support', 'SUPPORT', '售后客服人员', '订单查询、谷子改址、星石异常人工补发、退款审核、工单流转、用户查询', JSON.stringify(['dashboard:read', 'orders:read', 'orders:ship', 'orders:redeliver', 'orders:refund', 'orders:address', 'tickets:manage', 'users:read']));
+  await insertRole.run('role_finance', 'FINANCE', '财务对账专员', '支付/退款流水、渠道对账单CSV导出、退款审核、发票与收据开具、数据看板', JSON.stringify(['dashboard:read', 'finance:read', 'finance:export', 'finance:invoice', 'orders:read', 'orders:refund']));
 
   // 5. Users (Staff + Demo BanG Dream! Players)
   const insertUser = db.prepare(`
@@ -98,22 +100,22 @@ export function seedDatabaseIfEmpty() {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?)
   `);
 
-  insertUser.run('usr_admin', 'admin@bangdream-shop.com', '13800000001', hashPassword('Admin@2026'), 'CiRCLE 总管理员', 'cn', 'ADMIN', 'role_admin', 1, '管**', 'ADULT', 0, '{"essential":true,"analytics":true,"marketing":false}');
-  insertUser.run('usr_ops', 'ops@bangdream-shop.com', '13800000002', hashPassword('Ops@2026'), '蟹黄糕 (邦邦商城运营)', 'cn', 'OPERATOR', 'role_operator', 1, '运**', 'ADULT', 0, '{"essential":true}');
-  insertUser.run('usr_support', 'support@bangdream-shop.com', '13800000003', hashPassword('Support@2026'), '麻里奈客服主管', 'cn', 'SUPPORT', 'role_support', 1, '客**', 'ADULT', 0, '{"essential":true}');
-  insertUser.run('usr_finance', 'finance@bangdream-shop.com', '13800000004', hashPassword('Finance@2026'), '财务对账中心', 'cn', 'FINANCE', 'role_finance', 1, '财**', 'ADULT', 0, '{"essential":true}');
+  await insertUser.run('usr_admin', 'admin@bangdream-shop.com', '13800000001', hashPassword('Admin@2026'), 'CiRCLE 总管理员', 'cn', 'ADMIN', 'role_admin', 1, '管**', 'ADULT', 0, '{"essential":true,"analytics":true,"marketing":false}');
+  await insertUser.run('usr_ops', 'ops@bangdream-shop.com', '13800000002', hashPassword('Ops@2026'), '蟹黄糕 (邦邦商城运营)', 'cn', 'OPERATOR', 'role_operator', 1, '运**', 'ADULT', 0, '{"essential":true}');
+  await insertUser.run('usr_support', 'support@bangdream-shop.com', '13800000003', hashPassword('Support@2026'), '麻里奈客服主管', 'cn', 'SUPPORT', 'role_support', 1, '客**', 'ADULT', 0, '{"essential":true}');
+  await insertUser.run('usr_finance', 'finance@bangdream-shop.com', '13800000004', hashPassword('Finance@2026'), '财务对账中心', 'cn', 'FINANCE', 'role_finance', 1, '财**', 'ADULT', 0, '{"essential":true}');
 
   // Demo Players (Adult CN/Global, Minor CN Anti-addiction, Overseas EN/JP)
-  insertUser.run('usr_player1', 'player@bangdream-shop.com', '13800138000', hashPassword('Player@2026'), '灯推邦邦人', 'cn', 'CUSTOMER', null, 1, '林*', 'ADULT', 12800, '{"essential":true,"analytics":true,"marketing":true}');
-  insertUser.run('usr_minor1', 'minor@bangdream-shop.com', '13900139000', hashPassword('Minor@2026'), '见习工作人员(未成年测)', 'cn', 'CUSTOMER', null, 1, '陈*', 'AGE_8_16', 16000, '{"essential":true}');
-  insertUser.run('usr_global1', 'yukina.fan@example.com', '+14155550199', hashPassword('Global@2026'), 'Alex · Roselia Fan', 'global', 'CUSTOMER', null, 0, '', 'ADULT', 0, '{"essential":true,"analytics":true,"marketing":false}');
+  await insertUser.run('usr_player1', 'player@bangdream-shop.com', '13800138000', hashPassword('Player@2026'), '灯推邦邦人', 'cn', 'CUSTOMER', null, 1, '林*', 'ADULT', 12800, '{"essential":true,"analytics":true,"marketing":true}');
+  await insertUser.run('usr_minor1', 'minor@bangdream-shop.com', '13900139000', hashPassword('Minor@2026'), '见习工作人员(未成年测)', 'cn', 'CUSTOMER', null, 1, '陈*', 'AGE_8_16', 16000, '{"essential":true}');
+  await insertUser.run('usr_global1', 'yukina.fan@example.com', '+14155550199', hashPassword('Global@2026'), 'Alex · Roselia Fan', 'global', 'CUSTOMER', null, 0, '', 'ADULT', 0, '{"essential":true,"analytics":true,"marketing":false}');
 
   // 6. Game & Built-in Garupa Sandbox Characters
   const insertGame = db.prepare(`
     INSERT INTO games (id, code, name_json, webhook_url, webhook_secret, servers_json, sandbox_fail_rate, status)
     VALUES (?, ?, ?, ?, ?, ?, 0, 'ACTIVE')
   `);
-  insertGame.run(
+  await insertGame.run(
     'game_garupa',
     'BANGDREAM_GBP',
     JSON.stringify({
@@ -137,28 +139,28 @@ export function seedDatabaseIfEmpty() {
     INSERT INTO game_characters (id, game_id, server_id, server_name, uid, character_name, level, job_class)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertChar.run('char_1', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10008888', 'CiRCLE工作人员_小灯推', 218, 'MyGO!!!!! 推し');
-  insertChar.run('char_2', 'game_garupa', 'cn-ios', '简中服 · 星之鼓动 iOS区', '10009999', '花咲川吉他手_香澄', 185, "Poppin'Party 推し");
-  insertChar.run('char_3', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10006666', '见习邦邦人_小陈', 62, 'Afterglow 推し');
-  insertChar.run('char_4', 'game_garupa', 'en-ww', '国际服 · Worldwide (EN)', '80001001', 'Roselia_YukinaFan', 240, 'Roselia Devotee');
-  insertChar.run('char_5', 'game_garupa', 'jp-main', '日服 · Japan (JP)', '90002002', 'アノン_TOKYO', 196, 'MyGO!!!!! 推し');
-  insertChar.run('char_6', 'game_garupa', 'tw-main', '繁中服 · 港澳台区 (TW)', '70005678', '祥子大小姐的鍵盤', 172, 'Ave Mujica 推し');
+  await insertChar.run('char_1', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10008888', 'CiRCLE工作人员_小灯推', 218, 'MyGO!!!!! 推し');
+  await insertChar.run('char_2', 'game_garupa', 'cn-ios', '简中服 · 星之鼓动 iOS区', '10009999', '花咲川吉他手_香澄', 185, "Poppin'Party 推し");
+  await insertChar.run('char_3', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10006666', '见习邦邦人_小陈', 62, 'Afterglow 推し');
+  await insertChar.run('char_4', 'game_garupa', 'en-ww', '国际服 · Worldwide (EN)', '80001001', 'Roselia_YukinaFan', 240, 'Roselia Devotee');
+  await insertChar.run('char_5', 'game_garupa', 'jp-main', '日服 · Japan (JP)', '90002002', 'アノン_TOKYO', 196, 'MyGO!!!!! 推し');
+  await insertChar.run('char_6', 'game_garupa', 'tw-main', '繁中服 · 港澳台区 (TW)', '70005678', '祥子大小姐的鍵盤', 172, 'Ave Mujica 推し');
 
   const insertBind = db.prepare(`
     INSERT INTO user_game_bindings (id, user_id, game_id, server_id, server_name, character_uid, character_name, character_level, is_default)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertBind.run('bind_1', 'usr_player1', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10008888', 'CiRCLE工作人员_小灯推', 218, 1);
-  insertBind.run('bind_2', 'usr_player1', 'game_garupa', 'en-ww', '国际服 · Worldwide (EN)', '80001001', 'Roselia_YukinaFan', 240, 0);
-  insertBind.run('bind_3', 'usr_minor1', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10006666', '见习邦邦人_小陈', 62, 1);
-  insertBind.run('bind_4', 'usr_global1', 'game_garupa', 'en-ww', '国际服 · Worldwide (EN)', '80001001', 'Roselia_YukinaFan', 240, 1);
+  await insertBind.run('bind_1', 'usr_player1', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10008888', 'CiRCLE工作人员_小灯推', 218, 1);
+  await insertBind.run('bind_2', 'usr_player1', 'game_garupa', 'en-ww', '国际服 · Worldwide (EN)', '80001001', 'Roselia_YukinaFan', 240, 0);
+  await insertBind.run('bind_3', 'usr_minor1', 'game_garupa', 'cn-bili', '简中服 · CiRCLE 官方区', '10006666', '见习邦邦人_小陈', 62, 1);
+  await insertBind.run('bind_4', 'usr_global1', 'game_garupa', 'en-ww', '国际服 · Worldwide (EN)', '80001001', 'Roselia_YukinaFan', 240, 1);
 
   // 7. Categories (Pure sales categories)
   const insertCat = db.prepare(`INSERT INTO categories (id, slug, product_type, name_json, sort_order) VALUES (?, ?, ?, ?, ?)`);
-  insertCat.run('cat_virtual', 'virtual-items', 'VIRTUAL_ITEM', JSON.stringify({ 'zh-CN': '星石与数字周边', 'zh-TW': '星石與數位周邊', 'en-US': 'Star Gems & Digital', 'ja-JP': 'スター・デジタル' }), 1);
-  insertCat.run('cat_bundle', 'bundles', 'BUNDLE', JSON.stringify({ 'zh-CN': '限定纪念礼包', 'zh-TW': '限定紀念禮包', 'en-US': 'Anniversary Bundles', 'ja-JP': '記念パック' }), 2);
-  insertCat.run('cat_physical', 'merchandise', 'PHYSICAL', JSON.stringify({ 'zh-CN': '官方正版谷子', 'zh-TW': '官方正版周邊', 'en-US': 'Official Band Merch', 'ja-JP': '公式バンドグッズ' }), 3);
-  insertCat.run('cat_cdk', 'cdk-codes', 'CDK', JSON.stringify({ 'zh-CN': '月卡 / 激活码', 'zh-TW': '月卡 / 激活碼', 'en-US': 'Passes & Gift Codes', 'ja-JP': 'パス・ギフトコード' }), 4);
+  await insertCat.run('cat_virtual', 'virtual-items', 'VIRTUAL_ITEM', JSON.stringify({ 'zh-CN': '星石与数字周边', 'zh-TW': '星石與數位周邊', 'en-US': 'Star Gems & Digital', 'ja-JP': 'スター・デジタル' }), 1);
+  await insertCat.run('cat_bundle', 'bundles', 'BUNDLE', JSON.stringify({ 'zh-CN': '限定纪念礼包', 'zh-TW': '限定紀念禮包', 'en-US': 'Anniversary Bundles', 'ja-JP': '記念パック' }), 2);
+  await insertCat.run('cat_physical', 'merchandise', 'PHYSICAL', JSON.stringify({ 'zh-CN': '官方正版谷子', 'zh-TW': '官方正版周邊', 'en-US': 'Official Band Merch', 'ja-JP': '公式バンドグッズ' }), 3);
+  await insertCat.run('cat_cdk', 'cdk-codes', 'CDK', JSON.stringify({ 'zh-CN': '月卡 / 激活码', 'zh-TW': '月卡 / 激活碼', 'en-US': 'Passes & Gift Codes', 'ja-JP': 'パス・ギフトコード' }), 4);
 
   // 8. Authentic BanG Dream! 12-Product Catalog across all 4 types & bands
   const flashEnd = new Date(Date.now() + 72 * 3600 * 1000).toISOString();
@@ -179,7 +181,7 @@ export function seedDatabaseIfEmpty() {
   `);
 
   // P1: Star Gems Direct Top-Up (VIRTUAL_ITEM)
-  insertProd.run(
+  await insertProd.run(
     'prod_star_topup', 'bangdream-star-gems-topup', 'VIRTUAL_ITEM', 'cat_virtual', 'game_garupa', 'ALL_BANDS', 'BOTH',
     JSON.stringify({ 'zh-CN': '《少女乐团派对!》星石官方独立站直充（加赠 10%）', 'zh-TW': '《少女樂團派對!》星石官方直儲（加贈 10%）', 'en-US': 'BanG Dream! Star Gems Direct Top-Up (+10% Web Bonus)', 'ja-JP': 'ガルパ スター公式直接チャージ（+10%増量）' }),
     JSON.stringify({ 'zh-CN': '官方直营免渠道抽成 · 全档位额外加赠 10% 免费星石 · 秒发游戏礼物箱', 'en-US': 'Direct from official web store · +10% bonus free Stars on every tier · Instant Present Box delivery', 'ja-JP': '公式直販限定+10%無償スター付き・即時反映' }),
@@ -194,28 +196,28 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['加赠10%', '秒发礼物箱', '付费星石']),
     0, null, 20, 20, 30, 50, 'VIRTUAL_FAIL_ONLY', 38420, 1
   );
-  insertSku.run('sku_star_300', 'prod_star_topup', 'BD-STAR-300',
+  await insertSku.run('sku_star_300', 'prod_star_topup', 'BD-STAR-300',
     JSON.stringify({ 'zh-CN': '300 付费星石 + 赠 30 免费星石', 'en-US': '300 Paid Stars + 30 Bonus', 'ja-JP': '有償スター300＋無償30' }),
     JSON.stringify({ tier: '300+30' }),
     JSON.stringify({ CNY: 3000, USD: 499, EUR: 449, JPY: 720, GBP: 399 }),
     JSON.stringify({ CNY: 3000, USD: 499, EUR: 449, JPY: 720, GBP: 399 }),
     9999, 0, JSON.stringify([{ itemCode: 'CURR_STAR_GEM', itemName: { 'zh-CN': '星石 (含10%加赠)', 'en-US': 'Star Gems (+10%)' }, quantity: 330 }])
   );
-  insertSku.run('sku_star_980', 'prod_star_topup', 'BD-STAR-980',
+  await insertSku.run('sku_star_980', 'prod_star_topup', 'BD-STAR-980',
     JSON.stringify({ 'zh-CN': '980 付费星石 + 赠 98 免费星石', 'en-US': '980 Paid Stars + 98 Bonus', 'ja-JP': '有償スター980＋無償98' }),
     JSON.stringify({ tier: '980+98' }),
     JSON.stringify({ CNY: 9800, USD: 1499, EUR: 1399, JPY: 2200, GBP: 1199 }),
     JSON.stringify({ CNY: 9800, USD: 1499, EUR: 1399, JPY: 2200, GBP: 1199 }),
     9999, 0, JSON.stringify([{ itemCode: 'CURR_STAR_GEM', itemName: { 'zh-CN': '星石 (含10%加赠)', 'en-US': 'Star Gems (+10%)' }, quantity: 1078 }])
   );
-  insertSku.run('sku_star_3280', 'prod_star_topup', 'BD-STAR-3280',
+  await insertSku.run('sku_star_3280', 'prod_star_topup', 'BD-STAR-3280',
     JSON.stringify({ 'zh-CN': '3280 付费星石 + 赠 328 免费星石', 'en-US': '3,280 Paid Stars + 328 Bonus', 'ja-JP': '有償スター3,280＋無償328' }),
     JSON.stringify({ tier: '3280+328' }),
     JSON.stringify({ CNY: 32800, USD: 4999, EUR: 4599, JPY: 7400, GBP: 3999 }),
     JSON.stringify({ CNY: 32800, USD: 4999, EUR: 4599, JPY: 7400, GBP: 3999 }),
     9999, 0, JSON.stringify([{ itemCode: 'CURR_STAR_GEM', itemName: { 'zh-CN': '星石 (含10%加赠)', 'en-US': 'Star Gems (+10%)' }, quantity: 3608 }])
   );
-  insertSku.run('sku_star_6480', 'prod_star_topup', 'BD-STAR-6480',
+  await insertSku.run('sku_star_6480', 'prod_star_topup', 'BD-STAR-6480',
     JSON.stringify({ 'zh-CN': '6480 付费星石 + 赠 648 免费星石（大R首选）', 'en-US': '6,480 Paid Stars + 648 Bonus (Best Value)', 'ja-JP': '有償スター6,480＋無償648' }),
     JSON.stringify({ tier: '6480+648' }),
     JSON.stringify({ CNY: 64800, USD: 9999, EUR: 9199, JPY: 14800, GBP: 7999 }),
@@ -224,7 +226,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P2: MyGO!!!!! Digital Collection "良辰共此曲" (PDF Page 10 - 67w+ hit!)
-  insertProd.run(
+  await insertProd.run(
     'prod_mygo_collection', 'mygo-digital-collection-set', 'VIRTUAL_ITEM', 'cat_virtual', 'game_garupa', 'MYGO', 'BOTH',
     JSON.stringify({ 'zh-CN': '【数字周边】MyGO!!!!! 官方数字收藏集「良辰共此曲」明码典藏套组', 'zh-TW': '【數位周邊】MyGO!!!!! 官方數位收藏集「良辰共此曲」', 'en-US': '[Digital Merch] MyGO!!!!! Official Digital Card & Voice Collection', 'ja-JP': '【デジタルグッズ】MyGO!!!!! 公式デジタルコレクションセット' }),
     JSON.stringify({ 'zh-CN': '超强画师阵容 + 独家定制5人语音 + 专属编号数字卡牌与头像框 · 累计热销67万+份', 'en-US': 'Exclusive illustrated digital cards + 5-member custom voice lines + serialized avatar frame', 'ja-JP': '豪華イラスト＋録り下ろし限定ボイス＋シリアル付フレーム' }),
@@ -239,7 +241,7 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['MyGO!!!!!', '独家定制音声', '累计67w+']),
     1, flashEnd, 5, 5, 5, 10, 'VIRTUAL_FAIL_ONLY', 67420, 2
   );
-  insertSku.run('sku_mygo_single', 'prod_mygo_collection', 'BD-MYGO-DC-SINGLE',
+  await insertSku.run('sku_mygo_single', 'prod_mygo_collection', 'BD-MYGO-DC-SINGLE',
     JSON.stringify({ 'zh-CN': '单人精选套组（高松灯/千早爱音自选编号卡+单人音声+头像框）', 'en-US': 'Single Member Digital Pack (Card + Voice + Frame)', 'ja-JP': '単体メンバーパック（カード＋ボイス）' }),
     JSON.stringify({ band: 'MyGO!!!!!', type: 'Single' }),
     JSON.stringify({ CNY: 2990, USD: 499, EUR: 449, JPY: 720, GBP: 399 }),
@@ -250,7 +252,7 @@ export function seedDatabaseIfEmpty() {
       { itemCode: 'ITEM_FRAME_MYGO', itemName: { 'zh-CN': '迷途之子专属头像框', 'en-US': 'MyGO!!!!! Collector Frame' }, quantity: 1 }
     ])
   );
-  insertSku.run('sku_mygo_full5', 'prod_mygo_collection', 'BD-MYGO-DC-FULL5',
+  await insertSku.run('sku_mygo_full5', 'prod_mygo_collection', 'BD-MYGO-DC-FULL5',
     JSON.stringify({ 'zh-CN': 'MyGO!!!!! 5人全员典藏集（全25张数字卡+5人全套定制音声+限定称号）', 'en-US': 'MyGO!!!!! Complete 5-Member Collection (25 Cards + All Voices)', 'ja-JP': 'MyGO!!!!! 5人コンプリート豪華版' }),
     JSON.stringify({ band: 'MyGO!!!!!', type: 'Full 5-Member Set' }),
     JSON.stringify({ CNY: 9900, USD: 1499, EUR: 1399, JPY: 2280, GBP: 1199 }),
@@ -263,7 +265,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P3: Vocalist Stage Dress-Up & Costume Pack (PDF Page 8 - 2.7w+ dress-up sets!)
-  insertProd.run(
+  await insertProd.run(
     'prod_dressup_set', 'vocalist-live-costume-dressup', 'VIRTUAL_ITEM', 'cat_virtual', 'game_garupa', 'ROSELIA', 'BOTH',
     JSON.stringify({ 'zh-CN': '【演出装扮】Roselia & 主唱限定3D演出服 + 个性主题装扮包', 'zh-TW': '【演出裝扮】Roselia & 主唱限定3D演出服套組', 'en-US': '[LIVE Costume] Roselia "Rosenchor" 3D Stage Outfit & Theme Set', 'ja-JP': '【ライブ衣装】Roselia限定3D衣装＆テーマセット' }),
     JSON.stringify({ 'zh-CN': '含游戏内3D演出服 + 专属名片背景 + 2.7w人气同款主题装扮直发', 'en-US': 'Unlocks 3D LIVE costume + exclusive profile theme + band emblem', 'ja-JP': 'ゲーム内3Dライブ衣装＋専用プロフィール背景' }),
@@ -276,7 +278,7 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['Roselia', '3D演出服', '官方直发']),
     1, flashEnd, 2, 1, 2, 5, 'VIRTUAL_FAIL_ONLY', 27310, 3
   );
-  insertSku.run('sku_costume_roselia', 'prod_dressup_set', 'BD-COSTUME-ROSE',
+  await insertSku.run('sku_costume_roselia', 'prod_dressup_set', 'BD-COSTUME-ROSE',
     JSON.stringify({ 'zh-CN': 'Roselia「Rosenchor」蓝玫瑰全员3D演出服套装', 'en-US': 'Roselia "Rosenchor" 5-Member 3D Outfit Set', 'ja-JP': 'Roselia 5人3Dライブ衣装セット' }),
     JSON.stringify({ band: 'Roselia' }),
     JSON.stringify({ CNY: 12800, USD: 1899, EUR: 1749, JPY: 2880, GBP: 1499 }),
@@ -286,7 +288,7 @@ export function seedDatabaseIfEmpty() {
       { itemCode: 'THEME_ROSE_UI', itemName: { 'zh-CN': '蓝玫瑰个性主题装扮', 'en-US': 'Blue Rose Theme Dress-Up' }, quantity: 1 }
     ])
   );
-  insertSku.run('sku_costume_avemujica', 'prod_dressup_set', 'BD-COSTUME-AVEM',
+  await insertSku.run('sku_costume_avemujica', 'prod_dressup_set', 'BD-COSTUME-AVEM',
     JSON.stringify({ 'zh-CN': 'Ave Mujica 动画上映纪念·假面礼服3D套装（预约直发）', 'en-US': 'Ave Mujica Anime Debut Masquerade 3D Outfit Set', 'ja-JP': 'Ave Mujica 仮面ドレス3D衣装セット' }),
     JSON.stringify({ band: 'Ave Mujica' }),
     JSON.stringify({ CNY: 12800, USD: 1899, EUR: 1749, JPY: 2880, GBP: 1499 }),
@@ -297,7 +299,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P4: Poppin'Party 10th Anniversary Mega Bundle (PDF Page 19! Strict Limit 1!)
-  insertProd.run(
+  await insertProd.run(
     'prod_popipa_10th', 'poppinparty-10th-anniversary-bundle', 'BUNDLE', 'cat_bundle', 'game_garupa', 'POPIPA', 'BOTH',
     JSON.stringify({ 'zh-CN': "Poppin'Party 十周年纪念超值星石补给大礼包（限购1次）", 'zh-TW': "Poppin'Party 十週年紀念超值星石補給大禮包（限購1次）", 'en-US': "Poppin'Party 10th Anniversary Star Gems Mega Bundle (Limit 1)", 'ja-JP': "Poppin'Party 10周年記念スター超お得パック（1回限定）" }),
     JSON.stringify({ 'zh-CN': '含2500星石 + 10连招募券 + 奇迹水晶×50 + 十周年纪念徽章 · 综合4.5折', 'en-US': '2,500 Stars + 10-Play Gacha Ticket + 50 Miracle Crystals + 10th Anniv. Emblem', 'ja-JP': 'スター2,500＋10連ガチャチケ＋奇跡のクリスタル50個' }),
@@ -312,7 +314,7 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(["Poppin'Party", '十周年4.5折', '限购1次']),
     1, flashEnd, 1, 1, 1, 3, 'VIRTUAL_FAIL_ONLY', 19680, 4
   );
-  insertSku.run('sku_popipa_10th', 'prod_popipa_10th', 'BD-BND-PP10TH',
+  await insertSku.run('sku_popipa_10th', 'prod_popipa_10th', 'BD-BND-PP10TH',
     JSON.stringify({ 'zh-CN': "Poppin'Party 十周年纪念全4项豪华礼包", 'en-US': '10th Anniversary Complete 4-Item Bundle', 'ja-JP': '10周年記念4点セット' }),
     JSON.stringify({ band: "Poppin'Party", contents: '2500 Stars + 10-Ticket + 50 Crystals' }),
     JSON.stringify({ CNY: 12800, USD: 1999, EUR: 1849, JPY: 2980, GBP: 1599 }),
@@ -326,7 +328,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P5: Monthly Live Pass & Tone Crystal Bundle
-  insertProd.run(
+  await insertProd.run(
     'prod_live_pass', 'monthly-live-pass-bundle', 'BUNDLE', 'cat_bundle', 'game_garupa', 'ALL_BANDS', 'BOTH',
     JSON.stringify({ 'zh-CN': '《少女乐团派对!》月度精选演出通行证 & 音色水晶直发包', 'zh-TW': '《少女樂團派對!》月度精選演出通行證禮包', 'en-US': 'Garupa Monthly Premium LIVE Pass + Tone Crystals Bundle', 'ja-JP': 'ガルパ プレミアムハッピーBOX＆音色のクリスタルパック' }),
     JSON.stringify({ 'zh-CN': '激活月度演出通行证 + 音色水晶×30（解锁ACG经典翻唱曲）+ LIVE体力罐×10', 'en-US': 'Activates Monthly LIVE Pass + 30 Tone Crystals (for Cover Songs) + 10x Boost Drinks', 'ja-JP': '月間パス＋カバー楽曲解放用音色のクリスタル30個' }),
@@ -339,7 +341,7 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['翻唱曲解锁', '月度必买']),
     0, null, 2, 1, 2, 4, 'VIRTUAL_FAIL_ONLY', 15240, 5
   );
-  insertSku.run('sku_pass_std', 'prod_live_pass', 'BD-PASS-STD',
+  await insertSku.run('sku_pass_std', 'prod_live_pass', 'BD-PASS-STD',
     JSON.stringify({ 'zh-CN': '标准月度通行证 + 音色水晶×15', 'en-US': 'Standard LIVE Pass + 15 Tone Crystals', 'ja-JP': 'スタンダードパス＋クリスタル15個' }),
     JSON.stringify({ tier: 'Standard' }),
     JSON.stringify({ CNY: 6800, USD: 999, EUR: 949, JPY: 1500, GBP: 799 }),
@@ -349,7 +351,7 @@ export function seedDatabaseIfEmpty() {
       { itemCode: 'ITEM_TONE_CRYS', itemName: { 'zh-CN': '音色水晶', 'en-US': 'Tone Crystal' }, quantity: 15 }
     ])
   );
-  insertSku.run('sku_pass_deluxe', 'prod_live_pass', 'BD-PASS-DLX',
+  await insertSku.run('sku_pass_deluxe', 'prod_live_pass', 'BD-PASS-DLX',
     JSON.stringify({ 'zh-CN': '豪华通行证 + 音色水晶×30 + 体力罐×10', 'en-US': 'Deluxe LIVE Pass + 30 Tone Crystals + 10x Boosts', 'ja-JP': 'デラックスパス＋クリスタル30個' }),
     JSON.stringify({ tier: 'Deluxe' }),
     JSON.stringify({ CNY: 11800, USD: 1799, EUR: 1649, JPY: 2680, GBP: 1449 }),
@@ -362,7 +364,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P6: CN Limited S2 8-Vocalist Metallic Badges (PDF Pages 8, 9, 17, 18 — Single-select NO blind box!)
-  insertProd.run(
+  await insertProd.run(
     'prod_badge_s2', 'cn-limited-s2-vocalist-badges', 'PHYSICAL', 'cat_physical', 'game_garupa', 'ALL_BANDS', 'BOTH',
     JSON.stringify({ 'zh-CN': '【简中限定第二期】《BanG Dream!》8位主唱 角色马口铁徽章（吧唧 · 支持单选）', 'zh-TW': '【簡中限定第二期】8位主唱 角色馬口鐵徽章（吧唧 · 支援單選）', 'en-US': '[CN Limited Vol.2] BanG Dream! 8 Vocalists Metallic Tin Badges (Single Pick / Full Box)', 'ja-JP': '【簡中限定第2弾】8ボーカル キャラクター缶バッジ（単品選択可）' }),
     JSON.stringify({ 'zh-CN': '日服原版KV烫银工艺 · 品类榜单热度 No.1 · 官方贴心支持单推直购非盲盒！', 'en-US': 'Official JP KV holographic tinplate finish · #1 Best Seller · Pick your oshi directly (no blind-box!)', 'ja-JP': '原版KV仕様・推しキャラ単体購入OK（ブラインドなし）' }),
@@ -377,28 +379,28 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['简中限定', '非盲盒单选', '品类榜No.1']),
     1, flashEnd, 10, 0, 10, 20, 'STANDARD_7D', 24890, 6
   );
-  insertSku.run('sku_badge_tomori', 'prod_badge_s2', 'BD-GD-BDG-TOMORI',
+  await insertSku.run('sku_badge_tomori', 'prod_badge_s2', 'BD-GD-BDG-TOMORI',
     JSON.stringify({ 'zh-CN': '高松灯 (MyGO!!!!!) 58mm 星幻吧唧', 'en-US': 'Tomori Takamatsu (MyGO!!!!!) Badge', 'ja-JP': '高松燈 (MyGO!!!!!) 缶バッジ' }),
     JSON.stringify({ band: 'MyGO!!!!!', member: '高松灯' }),
     JSON.stringify({ CNY: 2500, USD: 599, EUR: 549, JPY: 850, GBP: 499 }),
     JSON.stringify({ CNY: 3000, USD: 699, EUR: 649, JPY: 990, GBP: 599 }),
     600, 35, JSON.stringify([])
   );
-  insertSku.run('sku_badge_kasumi', 'prod_badge_s2', 'BD-GD-BDG-KASUMI',
+  await insertSku.run('sku_badge_kasumi', 'prod_badge_s2', 'BD-GD-BDG-KASUMI',
     JSON.stringify({ 'zh-CN': "户山香澄 (Poppin'Party) 58mm 星幻吧唧", 'en-US': "Kasumi Toyama (Poppin'Party) Badge", 'ja-JP': "戸山香澄 (Poppin'Party) 缶バッジ" }),
     JSON.stringify({ band: "Poppin'Party", member: '户山香澄' }),
     JSON.stringify({ CNY: 2500, USD: 599, EUR: 549, JPY: 850, GBP: 499 }),
     JSON.stringify({ CNY: 3000, USD: 699, EUR: 649, JPY: 990, GBP: 599 }),
     520, 35, JSON.stringify([])
   );
-  insertSku.run('sku_badge_yukina', 'prod_badge_s2', 'BD-GD-BDG-YUKINA',
+  await insertSku.run('sku_badge_yukina', 'prod_badge_s2', 'BD-GD-BDG-YUKINA',
     JSON.stringify({ 'zh-CN': '凑友希那 (Roselia) 58mm 星幻吧唧', 'en-US': 'Yukina Minato (Roselia) Badge', 'ja-JP': '湊友希那 (Roselia) 缶バッジ' }),
     JSON.stringify({ band: 'Roselia', member: '凑友希那' }),
     JSON.stringify({ CNY: 2500, USD: 599, EUR: 549, JPY: 850, GBP: 499 }),
     JSON.stringify({ CNY: 3000, USD: 699, EUR: 649, JPY: 990, GBP: 599 }),
     480, 35, JSON.stringify([])
   );
-  insertSku.run('sku_badge_box8', 'prod_badge_s2', 'BD-GD-BDG-ALL8',
+  await insertSku.run('sku_badge_box8', 'prod_badge_s2', 'BD-GD-BDG-ALL8',
     JSON.stringify({ 'zh-CN': '全8位主唱端盒礼装（香澄/兰/彩/友希那/心/真白/LAYER/灯 + 赠展示架）', 'en-US': 'Complete 8-Vocalist Collector Box (+ Display Stand)', 'ja-JP': '全8ボーカル コンプリートBOX' }),
     JSON.stringify({ band: 'ALL_BANDS', edition: 'Full 8-Piece Box' }),
     JSON.stringify({ CNY: 18800, USD: 3999, EUR: 3699, JPY: 5800, GBP: 3199 }),
@@ -407,7 +409,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P7: Holographic Laser Tickets (PDF Page 9 & Page 17 Top 1 色纸榜!)
-  insertProd.run(
+  await insertProd.run(
     'prod_laser_ticket', 'cn-limited-laser-ticket-mygo-live', 'PHYSICAL', 'cat_physical', 'game_garupa', 'MYGO', 'BOTH',
     JSON.stringify({ 'zh-CN': '【简中限定】MyGO!!!!! 6th LIVE 上海双面镭射票 & 8主唱角色纪念镭射票', 'zh-TW': '【簡中限定】MyGO!!!!! 6th LIVE 上海雙面雷射票 & 角色紀念雷射票', 'en-US': '[Official Goods] MyGO!!!!! 6th LIVE Shanghai Double-Sided Holo Laser Ticket', 'ja-JP': '【公式グッズ】MyGO!!!!! 6th LIVE 上海公演 レーザーチケット' }),
     JSON.stringify({ 'zh-CN': '350g特种炫彩银卡 · 双面烫金/逆向UV工艺 · 上架12小时登顶色纸榜 No.1', 'en-US': '350gsm holographic foil ticket · Double-sided UV print · #1 Collector Ticket', 'ja-JP': '両面ホログラム箔押し仕様・上海単独公演記念' }),
@@ -420,21 +422,21 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['MyGO!!!!!', '色纸榜No.1', '双面镭射']),
     1, flashEnd, 10, 0, 10, 20, 'STANDARD_7D', 18650, 7
   );
-  insertSku.run('sku_ticket_mygo5', 'prod_laser_ticket', 'BD-GD-LSR-MYGO5',
+  await insertSku.run('sku_ticket_mygo5', 'prod_laser_ticket', 'BD-GD-LSR-MYGO5',
     JSON.stringify({ 'zh-CN': 'MyGO!!!!! 6th LIVE 上海双面镭射票（全5成员套装）', 'en-US': 'MyGO!!!!! 6th LIVE Shanghai Full 5-Member Set', 'ja-JP': 'MyGO!!!!! 上海公演5枚セット' }),
     JSON.stringify({ band: 'MyGO!!!!!' }),
     JSON.stringify({ CNY: 11500, USD: 2499, EUR: 2299, JPY: 3680, GBP: 1999 }),
     JSON.stringify({ CNY: 12500, USD: 2799, EUR: 2599, JPY: 4100, GBP: 2299 }),
     420, 110, JSON.stringify([])
   );
-  insertSku.run('sku_ticket_anon', 'prod_laser_ticket', 'BD-GD-LSR-ANON',
+  await insertSku.run('sku_ticket_anon', 'prod_laser_ticket', 'BD-GD-LSR-ANON',
     JSON.stringify({ 'zh-CN': '千早爱音 / 长崎爽世 上海纪念双面镭射票（双人组）', 'en-US': 'Anon Chihaya & Soyo Nagasaki Duo Laser Tickets', 'ja-JP': '千早愛音＆長崎そよ ペアチケット' }),
     JSON.stringify({ band: 'MyGO!!!!!' }),
     JSON.stringify({ CNY: 4800, USD: 1099, EUR: 999, JPY: 1650, GBP: 899 }),
     JSON.stringify({ CNY: 5200, USD: 1199, EUR: 1099, JPY: 1800, GBP: 999 }),
     550, 50, JSON.stringify([])
   );
-  insertSku.run('sku_ticket_all8', 'prod_laser_ticket', 'BD-GD-LSR-ALL8',
+  await insertSku.run('sku_ticket_all8', 'prod_laser_ticket', 'BD-GD-LSR-ALL8',
     JSON.stringify({ 'zh-CN': '简中限定8主唱签名纪念镭射票全套（8张入）', 'en-US': 'CN Limited 8-Vocalist Complete Laser Ticket Set (8 pcs)', 'ja-JP': '8ボーカル記念レーザーチケット全8種' }),
     JSON.stringify({ band: 'ALL_BANDS' }),
     JSON.stringify({ CNY: 13800, USD: 2999, EUR: 2799, JPY: 4400, GBP: 2399 }),
@@ -443,7 +445,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P8: 5.5th Anniversary Cassette-Style Acrylic National Transit Card (PDF Page 12 — 200w+ hit!)
-  insertProd.run(
+  await insertProd.run(
     'prod_transit_card', 'cassette-acrylic-transit-card', 'PHYSICAL', 'cat_physical', 'game_garupa', 'POPIPA', 'BOTH',
     JSON.stringify({ 'zh-CN': '【5.5周年纪念联名】磁带风镭射流麻亚克力全国通用交通卡（330+城市互联）', 'zh-TW': '【5.5週年聯名】磁帶風雷射流麻壓克力紀念交通卡', 'en-US': '[5.5th Anniv. Collab] Retro Cassette Glitter Acrylic IC Transit Keychain Card', 'ja-JP': '【5.5周年記念コラボ】カセット風ラメアクリルIC交通カード' }),
     JSON.stringify({ 'zh-CN': '支持全国330+城市地铁公交刷卡 · 幻彩流麻亚克力磁带造型 · 首月销量破200万+', 'en-US': 'Works across 330+ cities (China T-Union NFC) · Shimmering cassette-tape acrylic keychain', 'ja-JP': '全国330都市対応交通系ICカード・レトロカセット仕様' }),
@@ -458,21 +460,21 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['交通联合330+城', '流麻磁带', '销冠200w+']),
     1, flashEnd, 5, 0, 5, 10, 'STANDARD_7D', 31200, 8
   );
-  insertSku.run('sku_ic_kasumi', 'prod_transit_card', 'BD-IC-KASUMI',
+  await insertSku.run('sku_ic_kasumi', 'prod_transit_card', 'BD-IC-KASUMI',
     JSON.stringify({ 'zh-CN': "户山香澄款 (Poppin'Party 樱花粉流麻磁带)", 'en-US': "Kasumi Toyama (Poppin'Party Pink Cassette)", 'ja-JP': "戸山香澄モデル (ピンク)" }),
     JSON.stringify({ band: "Poppin'Party" }),
     JSON.stringify({ CNY: 6900, USD: 1599, EUR: 1499, JPY: 2380, GBP: 1299 }),
     JSON.stringify({ CNY: 7900, USD: 1799, EUR: 1699, JPY: 2680, GBP: 1449 }),
     450, 85, JSON.stringify([])
   );
-  insertSku.run('sku_ic_tomori', 'prod_transit_card', 'BD-IC-TOMORI',
+  await insertSku.run('sku_ic_tomori', 'prod_transit_card', 'BD-IC-TOMORI',
     JSON.stringify({ 'zh-CN': '高松灯款 (MyGO!!!!! 晴海蓝流麻磁带)', 'en-US': 'Tomori Takamatsu (MyGO!!!!! Cerulean Cassette)', 'ja-JP': '高松燈モデル (ブルー)' }),
     JSON.stringify({ band: 'MyGO!!!!!' }),
     JSON.stringify({ CNY: 6900, USD: 1599, EUR: 1499, JPY: 2380, GBP: 1299 }),
     JSON.stringify({ CNY: 7900, USD: 1799, EUR: 1699, JPY: 2680, GBP: 1449 }),
     520, 85, JSON.stringify([])
   );
-  insertSku.run('sku_ic_yukina', 'prod_transit_card', 'BD-IC-YUKINA',
+  await insertSku.run('sku_ic_yukina', 'prod_transit_card', 'BD-IC-YUKINA',
     JSON.stringify({ 'zh-CN': '凑友希那款 (Roselia 蓝玫瑰幻彩磁带)', 'en-US': 'Yukina Minato (Roselia Indigo Cassette)', 'ja-JP': '湊友希那モデル (インディゴ)' }),
     JSON.stringify({ band: 'Roselia' }),
     JSON.stringify({ CNY: 6900, USD: 1599, EUR: 1499, JPY: 2380, GBP: 1299 }),
@@ -481,7 +483,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P9: All-Band Large Deskmat & Acrylic Magnets (PDF Page 9!)
-  insertProd.run(
+  await insertProd.run(
     'prod_deskmat_acrylic', 'all-band-deskmat-acrylic-magnets', 'PHYSICAL', 'cat_physical', 'game_garupa', 'ALL_BANDS', 'BOTH',
     JSON.stringify({ 'zh-CN': '【简中限定】8支少女乐队全员集合超大桌垫 & 亚克力冰箱贴套装', 'zh-TW': '【簡中限定】8支少女樂隊全員集合超大滑鼠墊 & 壓克力冰箱貼', 'en-US': '[CN Limited] All-8-Bands Large Gaming Deskmat & Acrylic Magnet Set', 'ja-JP': '【簡中限定】全8バンド集合ラージデスクマット＆アクリルマグネット' }),
     JSON.stringify({ 'zh-CN': '800×400mm加厚精密锁边鼠标垫 · 赠音乐播放器造型亚克力冰箱贴', 'en-US': '800×400mm stitched deskmat + Music-Player styled acrylic fridge magnets', 'ja-JP': '800×400mm大型マウスパッド＋音楽プレイヤー風マグネット' }),
@@ -494,14 +496,14 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['全员集合', '超大桌垫', '现货速发']),
     0, null, 5, 0, 5, 10, 'STANDARD_7D', 9420, 9
   );
-  insertSku.run('sku_deskmat_only', 'prod_deskmat_acrylic', 'BD-GD-MAT-800',
+  await insertSku.run('sku_deskmat_only', 'prod_deskmat_acrylic', 'BD-GD-MAT-800',
     JSON.stringify({ 'zh-CN': '8乐队全员集合超大桌垫 (800×400×4mm)', 'en-US': 'All-8-Bands Deskmat Only (800×400mm)', 'ja-JP': '大型デスクマット単品' }),
     JSON.stringify({ size: '800x400mm' }),
     JSON.stringify({ CNY: 9900, USD: 2499, EUR: 2299, JPY: 3680, GBP: 1999 }),
     JSON.stringify({ CNY: 11900, USD: 2999, EUR: 2799, JPY: 4400, GBP: 2399 }),
     340, 680, JSON.stringify([])
   );
-  insertSku.run('sku_deskmat_combo', 'prod_deskmat_acrylic', 'BD-GD-MAT-COMBO',
+  await insertSku.run('sku_deskmat_combo', 'prod_deskmat_acrylic', 'BD-GD-MAT-COMBO',
     JSON.stringify({ 'zh-CN': '全员桌垫 + 8主唱亚克力音乐播放器冰箱贴全套（立省¥40）', 'en-US': 'Deskmat + Full 8-Vocalist Acrylic Magnet Set (Save!)', 'ja-JP': 'デスクマット＋マグネット全8種セット' }),
     JSON.stringify({ edition: 'Collector Combo' }),
     JSON.stringify({ CNY: 22900, USD: 4999, EUR: 4599, JPY: 7480, GBP: 3999 }),
@@ -510,7 +512,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P10: Roselia & MyGO!!!!! Shanghai LIVE Official Penlight & Acrylic Card (PDF Page 5 & 17!)
-  insertProd.run(
+  await insertProd.run(
     'prod_live_penlight', 'shanghai-live-penlight-clear-card', 'PHYSICAL', 'cat_physical', 'game_garupa', 'ROSELIA', 'BOTH',
     JSON.stringify({ 'zh-CN': '【官方正版】PalVerse BanG Dream! RAISE A SUILEN & LIVE 典藏手办礼盒', 'zh-TW': '【官方正版】PalVerse BanG Dream! RAISE A SUILEN 典藏模型盒裝', 'en-US': '[Official] PalVerse BanG Dream! RAISE A SUILEN Collectible Figure Box Set', 'ja-JP': '【公式正規品】PalVerse BanG Dream! RAISE A SUILEN フィギュアBOX' }),
     JSON.stringify({ 'zh-CN': 'Bushiroad 正版监修 · 5成员完整收藏版 · 随盒附公演亚克力透卡', 'en-US': 'Official Bushiroad PalVerse 5-member collectible figures + LIVE acrylic clear card', 'ja-JP': 'ブシロード公式PalVerse 全5種コンプリートBOX' }),
@@ -523,14 +525,14 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['官方PalVerse', 'RAS手办', '现货直发']),
     0, null, 3, 0, 3, 6, 'STANDARD_7D', 11240, 10
   );
-  insertSku.run('sku_penlight_roselia', 'prod_live_penlight', 'BD-LIVE-PL-ROSE',
+  await insertSku.run('sku_penlight_roselia', 'prod_live_penlight', 'BD-LIVE-PL-ROSE',
     JSON.stringify({ 'zh-CN': 'Roselia「Rosenchor」蓝玫瑰公演应援棒 + 透卡', 'en-US': 'Roselia "Rosenchor" Penlight + Clear Card', 'ja-JP': 'Roselia Rosenchor ペンライト' }),
     JSON.stringify({ band: 'Roselia' }),
     JSON.stringify({ CNY: 21900, USD: 3800, EUR: 3500, JPY: 5600, GBP: 3100 }),
     JSON.stringify({ CNY: 24900, USD: 4400, EUR: 4000, JPY: 6400, GBP: 3500 }),
     220, 260, JSON.stringify([])
   );
-  insertSku.run('sku_penlight_mygo', 'prod_live_penlight', 'BD-LIVE-PL-MYGO',
+  await insertSku.run('sku_penlight_mygo', 'prod_live_penlight', 'BD-LIVE-PL-MYGO',
     JSON.stringify({ 'zh-CN': 'MyGO!!!!! 6th LIVE「寻觅到的风景」应援棒 + 透卡', 'en-US': 'MyGO!!!!! 6th LIVE Penlight + Clear Card', 'ja-JP': 'MyGO!!!!! 6th LIVE ペンライト' }),
     JSON.stringify({ band: 'MyGO!!!!!' }),
     JSON.stringify({ CNY: 21900, USD: 3800, EUR: 3500, JPY: 5600, GBP: 3100 }),
@@ -539,7 +541,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P11: Monthly Star Pass CDK (Auto-issued from AES-256-GCM encrypted pool!)
-  insertProd.run(
+  await insertProd.run(
     'prod_cdk_monthly', 'garupa-monthly-star-pass-cdk', 'CDK', 'cat_cdk', 'game_garupa', 'ALL_BANDS', 'BOTH',
     JSON.stringify({ 'zh-CN': '《少女乐团派对!》星石月卡 / 季卡激活码（自动发码 · 可赠邦友）', 'zh-TW': '《少女樂團派對!》星石月卡 / 季卡激活碼（自動發碼）', 'en-US': 'BanG Dream! 30-Day Star Pass Digital Code (Instant Giftable CDK)', 'ja-JP': 'ガルパ 30日スターパス デジタルコード（ギフト可）' }),
     JSON.stringify({ 'zh-CN': '支付后即时发加密卡密 · 无需绑定游戏ID即可下单赠送好友', 'en-US': 'Instant encrypted key delivery · Giftable without binding Player ID', 'ja-JP': '決済後コード即時発行・フレンド贈呈可能' }),
@@ -554,14 +556,14 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['自动发码', '可赠邦友', '3400星石']),
     0, null, 10, 0, 10, 20, 'NON_REFUNDABLE', 21450, 11
   );
-  insertSku.run('sku_cdk_30d', 'prod_cdk_monthly', 'BD-CDK-MONTH30',
+  await insertSku.run('sku_cdk_30d', 'prod_cdk_monthly', 'BD-CDK-MONTH30',
     JSON.stringify({ 'zh-CN': '30天星石月卡激活码（单张 · 总计3400星石）', 'en-US': '30-Day Star Pass Code (1x)', 'ja-JP': '30日スターパスコード（1枚）' }),
     JSON.stringify({ duration: '30 Days' }),
     JSON.stringify({ CNY: 3000, USD: 499, EUR: 449, JPY: 720, GBP: 399 }),
     JSON.stringify({ CNY: 3000, USD: 499, EUR: 449, JPY: 720, GBP: 399 }),
     50, 0, JSON.stringify([])
   );
-  insertSku.run('sku_cdk_90d', 'prod_cdk_monthly', 'BD-CDK-SEASON90',
+  await insertSku.run('sku_cdk_90d', 'prod_cdk_monthly', 'BD-CDK-SEASON90',
     JSON.stringify({ 'zh-CN': '90天星石季卡激活码（9折特惠 · 总计10200星石）', 'en-US': '90-Day Season Pass Code (Save 10%)', 'ja-JP': '90日シーズンコード（10%OFF）' }),
     JSON.stringify({ duration: '90 Days' }),
     JSON.stringify({ CNY: 8100, USD: 1349, EUR: 1249, JPY: 1950, GBP: 1099 }),
@@ -570,7 +572,7 @@ export function seedDatabaseIfEmpty() {
   );
 
   // P12: LIVEHOUSE Black-Gold Digital Gift Card CDK
-  insertProd.run(
+  await insertProd.run(
     'prod_cdk_vip', 'livehouse-blackgold-giftcard-cdk', 'CDK', 'cat_cdk', 'game_garupa', 'AVE_MUJICA', 'BOTH',
     JSON.stringify({ 'zh-CN': 'BanG Dream! LIVEHOUSE 黑金纪念数字礼品卡（卡密自动发码）', 'zh-TW': 'BanG Dream! LIVEHOUSE 黑金紀念數位禮品卡', 'en-US': 'BanG Dream! LIVEHOUSE Black-Gold Digital Gift Card (CDK)', 'ja-JP': 'バンドリ！ LIVEHOUSE ブラックゴールド ギフトカード' }),
     JSON.stringify({ 'zh-CN': 'Ave Mujica 动画上映纪念卡面 · 即时发码 · 永不过期', 'en-US': 'Ave Mujica commemorative edition · Instant digital key · Never expires', 'ja-JP': 'Ave Mujica 記念デザイン・有効期限なし' }),
@@ -583,7 +585,7 @@ export function seedDatabaseIfEmpty() {
     JSON.stringify(['Ave Mujica', '自动发码', '官方礼卡']),
     0, null, 5, 0, 5, 10, 'NON_REFUNDABLE', 6890, 12
   );
-  insertSku.run('sku_cdk_vip198', 'prod_cdk_vip', 'BD-CDK-VIP198',
+  await insertSku.run('sku_cdk_vip198', 'prod_cdk_vip', 'BD-CDK-VIP198',
     JSON.stringify({ 'zh-CN': '面值 ¥198 / $29.99 黑金礼品卡密', 'en-US': '$29.99 Black-Gold Digital Gift Card', 'ja-JP': '¥4,500相当ギフトコード' }),
     JSON.stringify({ value: '¥198 / $29.99' }),
     JSON.stringify({ CNY: 19800, USD: 2999, EUR: 2799, JPY: 4500, GBP: 2399 }),
@@ -604,7 +606,7 @@ export function seedDatabaseIfEmpty() {
   for (const spec of cdkSkus) {
     for (let i = 0; i < spec.count; i++) {
       const plain = generateCode(spec.prefix, 3);
-      insertCdkInv.run(`cdk_${spec.skuId}_${i + 1}`, spec.skuId, encryptSecret(plain), maskCdk(plain), spec.batch);
+      await insertCdkInv.run(`cdk_${spec.skuId}_${i + 1}`, spec.skuId, encryptSecret(plain), maskCdk(plain), spec.batch);
     }
   }
 
@@ -613,7 +615,7 @@ export function seedDatabaseIfEmpty() {
     INSERT INTO shipping_templates (id, name_json, site_code, regions_json, base_fee_minor, free_threshold_minor, currency, estimated_days, tariff_notice_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertShipTpl.run(
+  await insertShipTpl.run(
     'ship_cn_std',
     JSON.stringify({ 'zh-CN': '中国大陆官方周边仓直发（顺丰/中通）', 'en-US': 'China Mainland Official Warehouse Express' }),
     'cn',
@@ -624,7 +626,7 @@ export function seedDatabaseIfEmpty() {
     '1-3 个工作日',
     JSON.stringify({ 'zh-CN': '上海/广州官方谷子仓加固包装现货直发，免关税，满 ¥199 享顺丰包邮。', 'en-US': 'Dispatched from Shanghai/Guangzhou warehouse, free over ¥199.' })
   );
-  insertShipTpl.run(
+  await insertShipTpl.run(
     'ship_gl_express',
     JSON.stringify({ 'zh-CN': '海外跨境国际空运（DHL / FedEx）', 'en-US': 'Global Priority Express (DHL / FedEx)', 'ja-JP': 'グローバル国際速達便 (DHL / FedEx)' }),
     'global',
@@ -641,19 +643,19 @@ export function seedDatabaseIfEmpty() {
   );
 
   const insertCarrier = db.prepare(`INSERT INTO carriers (id, code, name, site_code, tracking_url_template) VALUES (?, ?, ?, ?, ?)`);
-  insertCarrier.run('car_sf', 'SF_EXPRESS', '顺丰速运 (SF Express)', 'cn', 'https://www.sf-express.com/chn/sc/dynamic_function/waybill/#search/bill-number/{trackingNo}');
-  insertCarrier.run('car_zto', 'ZTO', '中通快递 (ZTO)', 'cn', 'https://www.zto.com/express/expressCheck.html?txtBill={trackingNo}');
-  insertCarrier.run('car_dhl', 'DHL', 'DHL Express Worldwide', 'global', 'https://www.dhl.com/en/express/tracking.html?AWB={trackingNo}');
-  insertCarrier.run('car_fedex', 'FEDEX', 'FedEx International Priority', 'global', 'https://www.fedex.com/fedextrack/?trknbr={trackingNo}');
+  await insertCarrier.run('car_sf', 'SF_EXPRESS', '顺丰速运 (SF Express)', 'cn', 'https://www.sf-express.com/chn/sc/dynamic_function/waybill/#search/bill-number/{trackingNo}');
+  await insertCarrier.run('car_zto', 'ZTO', '中通快递 (ZTO)', 'cn', 'https://www.zto.com/express/expressCheck.html?txtBill={trackingNo}');
+  await insertCarrier.run('car_dhl', 'DHL', 'DHL Express Worldwide', 'global', 'https://www.dhl.com/en/express/tracking.html?AWB={trackingNo}');
+  await insertCarrier.run('car_fedex', 'FEDEX', 'FedEx International Priority', 'global', 'https://www.fedex.com/fedextrack/?trknbr={trackingNo}');
 
   // 10. Addresses (Focusing on Shanghai, Beijing, Guangzhou + US per PDF Page 21 user demographics!)
   const insertAddr = db.prepare(`
     INSERT INTO addresses (id, user_id, region_type, recipient_name, phone, country_code, country_name, state_province, city, district, address_line1, postal_code, is_default)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertAddr.run('addr_cn_1', 'usr_player1', 'CN', '林小灯', '13800138000', 'CN', '中国大陆', '上海市', '上海市', '杨浦区', '五角场政立路485号创智天地9号楼', '200433', 1);
-  insertAddr.run('addr_gl_1', 'usr_player1', 'GLOBAL', 'Tomori Fan', '+14155550101', 'US', 'United States', 'California', 'Los Angeles', '', '1100 S Flower St, Suite 320', '90015', 0);
-  insertAddr.run('addr_gl_2', 'usr_global1', 'GLOBAL', 'Alex Mercer', '+14155550199', 'US', 'United States', 'Washington', 'Seattle', '', '1201 Third Ave, Floor 18', '98101', 1);
+  await insertAddr.run('addr_cn_1', 'usr_player1', 'CN', '林小灯', '13800138000', 'CN', '中国大陆', '上海市', '上海市', '杨浦区', '五角场政立路485号创智天地9号楼', '200433', 1);
+  await insertAddr.run('addr_gl_1', 'usr_player1', 'GLOBAL', 'Tomori Fan', '+14155550101', 'US', 'United States', 'California', 'Los Angeles', '', '1100 S Flower St, Suite 320', '90015', 0);
+  await insertAddr.run('addr_gl_2', 'usr_global1', 'GLOBAL', 'Alex Mercer', '+14155550199', 'US', 'United States', 'Washington', 'Seattle', '', '1201 Third Ave, Floor 18', '98101', 1);
 
   // 11. Coupons & User Coupons
   const nowIso = new Date().toISOString();
@@ -662,19 +664,19 @@ export function seedDatabaseIfEmpty() {
     INSERT INTO coupons (id, code, title_json, site_code, discount_type, discount_value, min_spend_minor, currency, applicable_types_json, total_quota, claimed_count, starts_at, ends_at, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
   `);
-  insertCoupon.run('cpn_cn_20', 'BANG20CN', JSON.stringify({ 'zh-CN': '邦邦独立站开业礼券 · 满 ¥100 减 ¥20', 'en-US': '¥20 Off Orders ¥100+' }), 'cn', 'FIXED', 2000, 10000, 'CNY', JSON.stringify(['ALL']), 5000, 1280, nowIso, nextMonthIso);
-  insertCoupon.run('cpn_cn_40', 'GUZI40CN', JSON.stringify({ 'zh-CN': '官方国谷专享 · 实体周边满 ¥200 减 ¥40', 'en-US': '¥40 Off Official Merch ¥200+' }), 'cn', 'FIXED', 4000, 20000, 'CNY', JSON.stringify(['PHYSICAL']), 3000, 845, nowIso, nextMonthIso);
-  insertCoupon.run('cpn_cn_90pct', 'MYGO10OFF', JSON.stringify({ 'zh-CN': '星石与数字周边 9 折礼券（满 ¥50 可用）', 'en-US': '10% Off Star Gems & Digital Merch' }), 'cn', 'PERCENT', 10, 5000, 'CNY', JSON.stringify(['VIRTUAL_ITEM', 'BUNDLE']), 4000, 1520, nowIso, nextMonthIso);
+  await insertCoupon.run('cpn_cn_20', 'BANG20CN', JSON.stringify({ 'zh-CN': '邦邦独立站开业礼券 · 满 ¥100 减 ¥20', 'en-US': '¥20 Off Orders ¥100+' }), 'cn', 'FIXED', 2000, 10000, 'CNY', JSON.stringify(['ALL']), 5000, 1280, nowIso, nextMonthIso);
+  await insertCoupon.run('cpn_cn_40', 'GUZI40CN', JSON.stringify({ 'zh-CN': '官方国谷专享 · 实体周边满 ¥200 减 ¥40', 'en-US': '¥40 Off Official Merch ¥200+' }), 'cn', 'FIXED', 4000, 20000, 'CNY', JSON.stringify(['PHYSICAL']), 3000, 845, nowIso, nextMonthIso);
+  await insertCoupon.run('cpn_cn_90pct', 'MYGO10OFF', JSON.stringify({ 'zh-CN': '星石与数字周边 9 折礼券（满 ¥50 可用）', 'en-US': '10% Off Star Gems & Digital Merch' }), 'cn', 'PERCENT', 10, 5000, 'CNY', JSON.stringify(['VIRTUAL_ITEM', 'BUNDLE']), 4000, 1520, nowIso, nextMonthIso);
 
-  insertCoupon.run('cpn_gl_5', 'WELCOME5GL', JSON.stringify({ 'zh-CN': '海外站满 $20 减 $5 新人券', 'en-US': '$5 Off Orders $20+ (Welcome)', 'ja-JP': '$20以上で$5 OFF' }), 'global', 'FIXED', 500, 2000, 'USD', JSON.stringify(['ALL']), 3000, 415, nowIso, nextMonthIso);
-  insertCoupon.run('cpn_gl_15pct', 'MERCH15GL', JSON.stringify({ 'zh-CN': '海外乐队周边 85 折券', 'en-US': '15% Off Official Band Merch ($40+)', 'ja-JP': '公式グッズ15%OFF' }), 'global', 'PERCENT', 15, 4000, 'USD', JSON.stringify(['PHYSICAL']), 2000, 264, nowIso, nextMonthIso);
+  await insertCoupon.run('cpn_gl_5', 'WELCOME5GL', JSON.stringify({ 'zh-CN': '海外站满 $20 减 $5 新人券', 'en-US': '$5 Off Orders $20+ (Welcome)', 'ja-JP': '$20以上で$5 OFF' }), 'global', 'FIXED', 500, 2000, 'USD', JSON.stringify(['ALL']), 3000, 415, nowIso, nextMonthIso);
+  await insertCoupon.run('cpn_gl_15pct', 'MERCH15GL', JSON.stringify({ 'zh-CN': '海外乐队周边 85 折券', 'en-US': '15% Off Official Band Merch ($40+)', 'ja-JP': '公式グッズ15%OFF' }), 'global', 'PERCENT', 15, 4000, 'USD', JSON.stringify(['PHYSICAL']), 2000, 264, nowIso, nextMonthIso);
 
-  db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run('uc_demo_1', 'usr_player1', 'cpn_cn_20');
-  db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run('uc_demo_2', 'usr_player1', 'cpn_gl_5');
-  db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run('uc_demo_3', 'usr_global1', 'cpn_gl_5');
+  await db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run('uc_demo_1', 'usr_player1', 'cpn_cn_20');
+  await db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run('uc_demo_2', 'usr_player1', 'cpn_gl_5');
+  await db.prepare(`INSERT INTO user_coupons (id, user_id, coupon_id, status) VALUES (?, ?, ?, 'UNUSED')`).run('uc_demo_3', 'usr_global1', 'cpn_gl_5');
 
   // 12. Promo CDK Redemption Batch
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO promo_cdk_batches (id, batch_no, title, site_code, reward_type, reward_payload_json, game_id, total_count, redeemed_count, expires_at, created_by)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
   `).run(
@@ -694,7 +696,9 @@ export function seedDatabaseIfEmpty() {
   );
   const demoPromoCodes = ['BANGDREAM-2026-MYGO', 'BANGDREAM-10TH-POPP', 'BANGDREAM-ROSE-LIVE', 'BANGDREAM-AVE-2026', 'BANGDREAM-STAR-GIFT'];
   const insertPromoCode = db.prepare(`INSERT INTO promo_cdk_codes (id, batch_id, code, status) VALUES (?, ?, ?, 'UNUSED')`);
-  demoPromoCodes.forEach((c, idx) => insertPromoCode.run(`pcode_${idx + 1}`, 'pbatch_launch', c));
+  for (let idx = 0; idx < demoPromoCodes.length; idx++) {
+    await insertPromoCode.run(`pcode_${idx + 1}`, 'pbatch_launch', demoPromoCodes[idx]);
+  }
 
   // 13. Homepage Page Decorations (Pure E-Commerce, 100% BanG Dream! IP!)
   const cnDecoration: PageDecorationConfig = {
@@ -822,8 +826,8 @@ export function seedDatabaseIfEmpty() {
   };
 
   const insertDec = db.prepare(`INSERT INTO page_decorations (site_code, config_json, updated_by) VALUES (?, ?, ?)`);
-  insertDec.run('cn', JSON.stringify(cnDecoration), 'usr_ops');
-  insertDec.run('global', JSON.stringify(globalDecoration), 'usr_ops');
+  await insertDec.run('cn', JSON.stringify(cnDecoration), 'usr_ops');
+  await insertDec.run('global', JSON.stringify(globalDecoration), 'usr_ops');
 
   // 14. Seed Realistic Historical Orders, Payments, Mailbox & Tickets
   const dayAgo = (d: number) => new Date(Date.now() - d * 86400 * 1000).toISOString();
@@ -849,28 +853,28 @@ export function seedDatabaseIfEmpty() {
   `);
 
   // Sample Order 1: Completed CN MyGO!!!!! Digital Collection Order
-  insertOrder.run(
+  await insertOrder.run(
     'ord_hist_1', 'BDCN20261224091501A1', 'seed_idem_1', 'usr_player1', 'cn', 'CNY', 'COMPLETED', 'PAID', 'DELIVERED',
     1, 0, 0, 9900, 0, 0, 0, 0, 9900,
     JSON.stringify({ gameId: 'game_garupa', serverId: 'cn-bili', serverName: '简中服 · CiRCLE 官方区', characterUid: '10008888', characterName: 'CiRCLE工作人员_小灯推' }),
     null, null, null, '[]', '114.80.10.22', '13800138000', 'wechat',
     dayAgo(4), dayAgo(4), dayAgo(4), dayAgo(4)
   );
-  insertOrderItem.run(
+  await insertOrderItem.run(
     'oi_hist_1', 'ord_hist_1', 'prod_mygo_collection', 'sku_mygo_full5', 'VIRTUAL_ITEM',
     '【数字周边】MyGO!!!!! 官方数字收藏集「良辰共此曲」明码典藏套组', 'MyGO!!!!! 5人全员典藏集', '/assets/studio-mygo-cards.jpg',
     9900, 1, 9900,
     JSON.stringify([{ itemCode: 'DC_MYGO_FULL25', itemName: { 'zh-CN': '「良辰共此曲」全25张编号数字卡牌', 'en-US': '25x Serialized Digital Cards' }, quantity: 1 }]),
     '[]', 'DELIVERED'
   );
-  insertPay.run('pay_hist_1', 'PAYCN2026122401', 'ord_hist_1', 'BDCN20261224091501A1', 'cn', 'wechat', 9900, 'CNY', 'SUCCEEDED', 'WX420000241224001', '{"channel":"wechat","verified":true}', dayAgo(4), dayAgo(4));
-  db.prepare(`
+  await insertPay.run('pay_hist_1', 'PAYCN2026122401', 'ord_hist_1', 'BDCN20261224091501A1', 'cn', 'wechat', 9900, 'CNY', 'SUCCEEDED', 'WX420000241224001', '{"channel":"wechat","verified":true}', dayAgo(4), dayAgo(4));
+  await db.prepare(`
     INSERT INTO game_mailbox (id, game_id, server_id, uid, order_no, idempotency_key, item_code, item_name, quantity, mail_title, delivered_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run('mail_seed_1', 'game_garupa', 'cn-bili', '10008888', 'BDCN20261224091501A1', 'BDCN20261224091501A1:oi_hist_1:0', 'DC_MYGO_FULL25', '「良辰共此曲」全25张编号数字卡牌', 1, 'BanG Dream! 官方商城直发到账', dayAgo(4));
 
   // Sample Order 2: Shipped CN Physical Merch Order (8 Vocalist Badges Box + Transit Card!)
-  insertOrder.run(
+  await insertOrder.run(
     'ord_hist_2', 'BDCN20261226142002B2', 'seed_idem_2', 'usr_player1', 'cn', 'CNY', 'SHIPPED', 'PAID', 'DELIVERED',
     0, 1, 0, 25700, 4000, 0, 0, 0, 21700,
     null,
@@ -884,52 +888,52 @@ export function seedDatabaseIfEmpty() {
     '114.80.10.22', '13800138000', 'alipay',
     dayAgo(2), dayAgo(2), null, dayAgo(2)
   );
-  insertOrderItem.run(
+  await insertOrderItem.run(
     'oi_hist_2a', 'ord_hist_2', 'prod_badge_s2', 'sku_badge_box8', 'PHYSICAL',
     '【简中限定第二期】《BanG Dream!》8位主唱 角色马口铁徽章（吧唧 · 支持单选）', '全8位主唱端盒礼装', '/assets/studio-badges.jpg',
     18800, 1, 18800, '[]', '[]', 'DELIVERED'
   );
-  insertOrderItem.run(
+  await insertOrderItem.run(
     'oi_hist_2b', 'ord_hist_2', 'prod_transit_card', 'sku_ic_tomori', 'PHYSICAL',
     '【5.5周年纪念联名】磁带风镭射流麻亚克力全国通用交通卡（330+城市互联）', '高松灯款 (MyGO!!!!! 晴海蓝流麻磁带)', '/assets/studio-transit-card.jpg',
     6900, 1, 6900, '[]', '[]', 'DELIVERED'
   );
-  insertPay.run('pay_hist_2', 'PAYCN2026122602', 'ord_hist_2', 'BDCN20261226142002B2', 'cn', 'alipay', 21700, 'CNY', 'SUCCEEDED', 'ALI202612262200991', '{"channel":"alipay","verified":true}', dayAgo(2), dayAgo(2));
+  await insertPay.run('pay_hist_2', 'PAYCN2026122602', 'ord_hist_2', 'BDCN20261226142002B2', 'cn', 'alipay', 21700, 'CNY', 'SUCCEEDED', 'ALI202612262200991', '{"channel":"alipay","verified":true}', dayAgo(2), dayAgo(2));
 
   // Sample Order 3: Completed Global USD Order (Stripe + US Sales Tax)
-  insertOrder.run(
+  await insertOrder.run(
     'ord_hist_3', 'BDGL20261227103003C3', 'seed_idem_3', 'usr_global1', 'global', 'USD', 'COMPLETED', 'PAID', 'DELIVERED',
     1, 0, 0, 1899, 0, 0, 157, 825, 2056,
     JSON.stringify({ gameId: 'game_garupa', serverId: 'en-ww', serverName: '国际服 · Worldwide (EN)', characterUid: '80001001', characterName: 'Roselia_YukinaFan' }),
     null, null, null, '[]', '72.14.201.44', '+14155550199', 'stripe',
     dayAgo(1), dayAgo(1), dayAgo(1), dayAgo(1)
   );
-  insertOrderItem.run(
+  await insertOrderItem.run(
     'oi_hist_3', 'ord_hist_3', 'prod_dressup_set', 'sku_costume_roselia', 'VIRTUAL_ITEM',
     '[LIVE Costume] Roselia "Rosenchor" 3D Stage Outfit & Theme Set', 'Roselia "Rosenchor" 5-Member 3D Outfit Set', '/assets/studio-collector-box.jpg',
     1899, 1, 1899,
     JSON.stringify([{ itemCode: 'COSTUME_ROSE_3D', itemName: { 'zh-CN': 'Roselia「Rosenchor」3D演出服×5', 'en-US': 'Roselia Rosenchor 3D Outfits x5' }, quantity: 1 }]),
     '[]', 'DELIVERED'
   );
-  insertPay.run('pay_hist_3', 'PAYGL2026122703', 'ord_hist_3', 'BDGL20261227103003C3', 'global', 'stripe', 2056, 'USD', 'SUCCEEDED', 'pi_3Qx8BangDream003', '{"channel":"stripe","verified":true}', dayAgo(1), dayAgo(1));
+  await insertPay.run('pay_hist_3', 'PAYGL2026122703', 'ord_hist_3', 'BDGL20261227103003C3', 'global', 'stripe', 2056, 'USD', 'SUCCEEDED', 'pi_3Qx8BangDream003', '{"channel":"stripe","verified":true}', dayAgo(1), dayAgo(1));
 
   // Sample Order 4: Failed Virtual Delivery Order (Ready for Support Manual Re-deliver demo!)
-  insertOrder.run(
+  await insertOrder.run(
     'ord_hist_4', 'BDCN20261228011004D4', 'seed_idem_4', 'usr_player1', 'cn', 'CNY', 'FULFILLMENT_FAILED', 'PAID', 'FAILED',
     1, 0, 0, 9800, 0, 0, 0, 0, 9800,
     JSON.stringify({ gameId: 'game_garupa', serverId: 'cn-bili', serverName: '简中服 · CiRCLE 官方区', characterUid: '10008888', characterName: 'CiRCLE工作人员_小灯推' }),
     null, null, null, '[]', '114.80.10.22', '13800138000', 'wechat',
     dayAgo(0), dayAgo(0), null, dayAgo(0)
   );
-  insertOrderItem.run(
+  await insertOrderItem.run(
     'oi_hist_4', 'ord_hist_4', 'prod_star_topup', 'sku_star_980', 'VIRTUAL_ITEM',
     '《少女乐团派对!》星石官方独立站直充（加赠 10%）', '980 付费星石 + 赠 98 免费星石', '/assets/prod-star-gems.jpg',
     9800, 1, 9800,
     JSON.stringify([{ itemCode: 'CURR_STAR_GEM', itemName: { 'zh-CN': '星石 (含10%加赠)', 'en-US': 'Star Gems (+10%)' }, quantity: 1078 }]),
     '[]', 'FAILED'
   );
-  insertPay.run('pay_hist_4', 'PAYCN2026122804', 'ord_hist_4', 'BDCN20261228011004D4', 'cn', 'wechat', 9800, 'CNY', 'SUCCEEDED', 'WX420000281228004', '{"channel":"wechat","verified":true}', dayAgo(0), dayAgo(0));
-  db.prepare(`
+  await insertPay.run('pay_hist_4', 'PAYCN2026122804', 'ord_hist_4', 'BDCN20261228011004D4', 'cn', 'wechat', 9800, 'CNY', 'SUCCEEDED', 'WX420000281228004', '{"channel":"wechat","verified":true}', dayAgo(0), dayAgo(0));
+  await db.prepare(`
     INSERT INTO fulfillment_jobs (id, order_id, order_no, order_item_id, job_type, payload_json, status, attempts, max_attempts, last_error)
     VALUES (?, ?, ?, ?, 'GAME_DIRECT', ?, 'DEAD_LETTER', 4, 4, 'GARUPA_SERVER_MAINTENANCE_503: 简中服维护期间直发超时，等待客服人工补发至礼物箱')
   `).run(
@@ -938,22 +942,24 @@ export function seedDatabaseIfEmpty() {
   );
 
   // Sample Invoice Request
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO invoices (id, invoice_no, order_id, order_no, user_id, site_code, invoice_type, title, tax_id, email, amount_minor, currency, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED')
   `).run('inv_seed_1', 'INV20261227001', 'ord_hist_2', 'BDCN20261226142002B2', 'usr_player1', 'cn', 'PERSONAL', '林小灯', '', 'player@bangdream-shop.com', 21700, 'CNY');
 
   // Sample Support Ticket
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO tickets (id, ticket_no, user_id, order_id, order_no, site_code, category, subject, status, priority, assigned_to)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', 'HIGH', 'usr_support')
   `).run('tkt_seed_1', 'TK20261228001', 'usr_player1', 'ord_hist_4', 'BDCN20261228011004D4', 'cn', 'DELIVERY', '980星石直充显示发货异常，麻烦客服帮忙补发至礼物箱');
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_name, sender_role, content)
     VALUES (?, ?, ?, ?, 'USER', ?)
   `).run('tmsg_1', 'tkt_seed_1', 'usr_player1', '灯推邦邦人', '麻里奈客服您好！我充值的 980 星石（订单号 BDCN20261228011004D4）显示发货异常，请帮我核实并补发到简中服玩家 ID 10008888，谢谢♪');
 
-  writeAuditLog({
+  });
+
+  await writeAuditLog({
     actorId: 'system',
     actorName: 'System Bootstrap',
     actorRole: 'ADMIN',

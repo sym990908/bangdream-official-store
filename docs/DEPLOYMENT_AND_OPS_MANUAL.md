@@ -18,6 +18,16 @@ npm run start
 npm run test:e2e
 ```
 
+## 1.1 免费云端全栈部署（Supabase PostgreSQL + Render + Cloudflare）
+
+1. **数据库（Supabase Free PostgreSQL）**：
+   - 后端原生支持通过 `DATABASE_URL` 连接 Supabase PostgreSQL 17（支持 Supavisor IPv4 Session/Transaction Pooler，SSL 自动开启；未设置 `DATABASE_URL` 时自动回退本地 SQLite）。
+   - 启动时自动检查并初始化全套 36 张表与演示种子数据；线上健康探针 `GET /api/health` 会返回 `"dialect": "postgres"`。
+2. **应用托管（Render Free Docker Blueprint）**：
+   - 直接导入仓库根目录 `render.yaml`，并在 Render Environment 中填入 Supabase **Session Pooler** 连接串（`DATABASE_URL`）。
+3. **全球加速与防休眠（Cloudflare Workers Free）**：
+   - 部署 `cloudflare/worker.js`（已开启 `/assets/*` 7 天边缘缓存与每 10 分钟 `/api/health` Cron 保活）。
+
 ## 2. 演示与验收账号清单（《BanG Dream! 少女乐团派对!》官方商城）
 
 | 角色 | 账号 (Email) | 密码 | 说明 |
